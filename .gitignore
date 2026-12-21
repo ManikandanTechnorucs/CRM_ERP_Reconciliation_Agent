@@ -1,0 +1,16 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+.python-version
+
+frontend/node_modules/
+frontend/dist/
+
+*.xlsx
+.idea/
+.vscode/

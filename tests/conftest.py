@@ -1,0 +1,16 @@
+import os
+
+os.environ["DATA_BACKEND"] = "fixture"
+os.environ["ENABLE_SCHEDULER"] = "false"
+os.environ["BUSINESS_TIMEZONE"] = "Asia/Dubai"
+os.environ["AZURE_OPENAI_ENDPOINT"] = ""
+os.environ["AZURE_OPENAI_CHAT_DEPLOYMENT"] = ""
+os.environ["COSMOS_ENDPOINT"] = ""
+os.environ["COSMOS_KEY"] = ""
+os.environ["AZURE_STORAGE_CONNECTION_STRING"] = ""
+os.environ["RECONCILE_TIMES"] = "00:00,07:00"
+os.environ["SYNC_MINUTE"] = "10"
+os.environ["RETENTION_TIME"] = "00:30"
+os.environ["RETENTION_DAYS"] = "7"
+os.environ["CROSS_DATE_PAST_DAYS"] = "1"
+os.environ["CROSS_DATE_FUTURE_DAYS"] = "2"
