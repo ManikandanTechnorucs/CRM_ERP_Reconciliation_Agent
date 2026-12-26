@@ -63,6 +63,8 @@ class PreviewModel(BaseModel):
     rows: list[list[str]]
     totals: dict[str, str] = Field(default_factory=dict)
     truncated: bool = False
+    focus: str | None = None
+    show_details: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -123,16 +125,33 @@ def suggestions(lang: str = "en") -> dict[str, object]:
 
 @app.post("/api/chat", response_model=ChatResponse)
 def chat(body: ChatRequest) -> ChatResponse:
-    result = _ctx().orchestrator.handle(body.session_id, body.message, language=body.language)
-    preview = PreviewModel(**result.preview) if result.preview else None
-    return ChatResponse(
-        response_type=result.response_type,
-        answer=result.answer,
-        preview=preview,
-        source=result.source if result.source in {"cosmos", "datalake", "blob", "none"} else "none",
-        report_id=result.report_id,
-        download_url=result.download_url,
-    )
+    language = normalize_lang(body.language)
+    try:
+        result = _ctx().orchestrator.handle(body.session_id, body.message, language=body.language)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Chat request failed")
+        return ChatResponse(response_type="error", answer=t("unavailable", language))
+    preview = None
+    if result.preview:
+        try:
+            preview = PreviewModel(**result.preview)
+        except Exception:
+            logger.exception("Chat preview could not be serialized")
+    source = result.source if result.source in {"cosmos", "datalake", "blob", "none"} else "none"
+    try:
+        return ChatResponse(
+            response_type=result.response_type,
+            answer=result.answer,
+            preview=preview,
+            source=source,
+            report_id=result.report_id,
+            download_url=result.download_url,
+        )
+    except Exception:
+        logger.exception("Chat response could not be serialized")
+        return ChatResponse(response_type="error", answer=t("unavailable", language))
 
 
 @app.get("/api/reports/{report_id}/download")

@@ -13,6 +13,8 @@ export interface Preview {
   rows: string[][];
   totals: Record<string, string>;
   truncated: boolean;
+  focus?: string | null;
+  show_details?: boolean;
 }
 
 export interface ChatResponse {
@@ -47,7 +49,20 @@ export async function sendMessage(sessionId: string, message: string, language: 
     body: JSON.stringify({ session_id: sessionId, message, language }),
   });
   if (!response.ok) {
-    throw new Error(t(language).chatFailed);
+    let detail = t(language).chatFailed;
+    try {
+      const payload = (await response.json()) as { detail?: unknown; answer?: unknown };
+      const answer = typeof payload.answer === "string" ? payload.answer.trim() : "";
+      const message = typeof payload.detail === "string" ? payload.detail.trim() : "";
+      if (answer) {
+        detail = answer;
+      } else if (message && message !== "Internal Server Error") {
+        detail = message;
+      }
+    } catch {
+      detail = t(language).chatFailed;
+    }
+    throw new Error(detail);
   }
   return (await response.json()) as ChatResponse;
 }
@@ -61,5 +76,5 @@ export async function fetchHealth(lang: Lang): Promise<string> {
   if (payload.status !== "ok") {
     return t(lang).checking;
   }
-  return `${t(lang).connected}`;
+  return t(lang).ready;
 }

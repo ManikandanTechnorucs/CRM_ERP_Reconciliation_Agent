@@ -1,6 +1,14 @@
 from datetime import date, datetime, timedelta
 
-from scripts.load_mock_data import direct_dated_csv, direct_source_file, format_cell, shift_sources
+from scripts.load_mock_data import (
+    direct_dated_csv,
+    direct_source_file,
+    format_cell,
+    lake_extension,
+    render_parquet,
+    shift_sources,
+)
+from services.datalake.reader import parse_file
 
 
 def test_shift_aligns_latest_day_and_moves_related_dates():
@@ -54,3 +62,40 @@ def test_csv_dates_and_direct_file_names():
     assert not direct_source_file("crm", "crm/archive/2026-12-17.csv")
     assert not direct_source_file("crm", "reports/latest/reconciliation-summary.xlsx")
     assert not direct_source_file("erp", "erp")
+
+
+def test_parquet_round_trip_keeps_csv_string_cells():
+    headers = ["Date", "Invoice No.", "Created", "Total Price"]
+    rows = [
+        {
+            "Date": date(2026, 12, 17),
+            "Invoice No.": "CRM-INV-2611000001",
+            "Created": datetime(2026, 12, 17, 0, 11, 22),
+            "Total Price": 105.5,
+        },
+        {
+            "Date": date(2026, 12, 18),
+            "Invoice No.": None,
+            "Created": None,
+            "Total Price": None,
+        },
+    ]
+
+    parsed = parse_file(render_parquet(headers, rows), "parquet")
+
+    assert lake_extension("parquet") == ".parquet"
+    assert lake_extension("csv") == ".csv"
+    assert parsed == [
+        {
+            "Date": "2026-12-17",
+            "Invoice No.": "CRM-INV-2611000001",
+            "Created": "2026-12-17T00:11:22",
+            "Total Price": "105.5",
+        },
+        {
+            "Date": "2026-12-18",
+            "Invoice No.": "",
+            "Created": "",
+            "Total Price": "",
+        },
+    ]

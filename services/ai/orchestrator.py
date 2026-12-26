@@ -11,7 +11,7 @@ from services.ai.intent import QueryIntent, merge_with_context, plan_to_dict
 from services.exceptions import DataSourceError
 from services.i18n import normalize_lang, t
 from services.reporting.analyse import execute_query
-from services.reporting.service import default_recent_range, range_is_too_long, render_report
+from services.reporting.service import range_is_too_long, render_report
 
 logger = logging.getLogger(__name__)
 
@@ -112,10 +112,7 @@ class Orchestrator:
                     response_type="clarification",
                     answer=t("clarify_date", lang),
                 )
-            start, end = default_recent_range(self.today(), self.config.retention_days)
-            intent.date_from = start
-            intent.date_to = end
-        if range_is_too_long(intent.date_from, intent.date_to):
+        elif range_is_too_long(intent.date_from, intent.date_to):
             return ChatResult(response_type="clarification", answer=t("too_long", lang))
 
         if self._plain_report(intent):
@@ -273,6 +270,9 @@ class Orchestrator:
             return None
         if stored is None or _mentions_superapp(stored.answer) or _mentions_superapp(stored.preview):
             return None
+        totals = (stored.preview or {}).get("totals") or {}
+        if "matched" not in totals:
+            return None
         # Cached English narrations: rebuild answer for Arabic sessions.
         preview = stored.preview if _report_has_rows(stored.preview) else None
         report_id = stored.report_id if preview else None
@@ -307,7 +307,7 @@ class Orchestrator:
         report_id: str | None = None,
         download_url: str | None = None,
     ) -> None:
-        if intent and intent.date_from:
+        if intent:
             last_plan = plan_to_dict(intent)
             numbers = invoice_numbers or []
             saved_report = report_id

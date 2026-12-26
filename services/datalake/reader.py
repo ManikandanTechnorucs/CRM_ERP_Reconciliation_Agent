@@ -22,6 +22,9 @@ class LakeReader(Protocol):
     def read_source(self, source: str, start: date, end: date) -> list[SourceRecord]:
         """Return source rows whose business date falls inside the inclusive range."""
 
+    def read_all(self, source: str) -> list[SourceRecord]:
+        """Return source rows from the files this reader can already open."""
+
 
 def path_date(path: str) -> date | None:
     match = _PATH_DATE.search(path.replace("\\", "/"))
@@ -62,8 +65,8 @@ def records_from_rows(
     day_first: bool,
     superapp_erp_field: str,
     source_file: str,
-    start: date,
-    end: date,
+    start: date | None = None,
+    end: date | None = None,
 ) -> list[SourceRecord]:
     records: list[SourceRecord] = []
     for row in rows:
@@ -77,8 +80,11 @@ def records_from_rows(
         )
         if record is None or record.business_date is None:
             continue
-        if start <= record.business_date <= end:
-            records.append(record)
+        if start is not None and record.business_date < start:
+            continue
+        if end is not None and record.business_date > end:
+            continue
+        records.append(record)
     return records
 
 
@@ -108,6 +114,20 @@ class FixtureLakeReader:
             source_file=f"fixture/{source}.csv",
             start=start,
             end=end,
+        )
+
+    def read_all(self, source: str) -> list[SourceRecord]:
+        from services.datalake.fixture_data import build_fixture_rows
+
+        crm_rows, erp_rows = build_fixture_rows(self._today())
+        rows = crm_rows if source == "crm" else erp_rows
+        return records_from_rows(
+            source,
+            rows,
+            timezone_name=self.config.business_timezone,
+            day_first=self.config.date_day_first,
+            superapp_erp_field=self.config.superapp_erp_field,
+            source_file=f"fixture/{source}.csv",
         )
 
 
@@ -142,11 +162,29 @@ class AdlsLakeReader:
         return self._filesystem
 
     def read_source(self, source: str, start: date, end: date) -> list[SourceRecord]:
+        padding = max(self.config.cross_date_past_days, self.config.cross_date_future_days) + 1
+        return self._read_files(
+            source,
+            start=start,
+            end=end,
+            window_start=start - timedelta(days=padding),
+            window_end=end + timedelta(days=padding),
+        )
+
+    def read_all(self, source: str) -> list[SourceRecord]:
+        return self._read_files(source)
+
+    def _read_files(
+        self,
+        source: str,
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        window_start: date | None = None,
+        window_end: date | None = None,
+    ) -> list[SourceRecord]:
         prefix = self.config.path_for_source(source)
         extension = ".parquet" if self.config.lake_file_format == "parquet" else ".csv"
-        padding = max(self.config.cross_date_past_days, self.config.cross_date_future_days) + 1
-        window_start = start - timedelta(days=padding)
-        window_end = end + timedelta(days=padding)
         try:
             paths = self._client().get_paths(path=prefix or None, recursive=True)
         except Exception as exc:
@@ -165,7 +203,12 @@ class AdlsLakeReader:
                 logger.warning("Stopped after %s %s files. Narrow CRM_LAKE_PATH / ERP_LAKE_PATH or raise LAKE_MAX_FILES.", self.config.lake_max_files, source)
                 break
             hinted = path_date(name)
-            if hinted is not None and (hinted < window_start or hinted > window_end):
+            if (
+                hinted is not None
+                and window_start is not None
+                and window_end is not None
+                and (hinted < window_start or hinted > window_end)
+            ):
                 continue
             try:
                 download = self._client().get_file_client(name).download_file()
@@ -198,7 +241,13 @@ class SynapseLakeReader:
     def __init__(self, config) -> None:
         self.config = config
 
+    def read_all(self, source: str) -> list[SourceRecord]:
+        return self._read_rows(source)
+
     def read_source(self, source: str, start: date, end: date) -> list[SourceRecord]:
+        return self._read_rows(source, start=start, end=end)
+
+    def _read_rows(self, source: str, start: date | None = None, end: date | None = None) -> list[SourceRecord]:
         if not self.config.synapse_server or not self.config.synapse_user:
             raise ConfigurationError("SYNAPSE_SERVER and SYNAPSE_USER are required for synapse mode.")
         try:

@@ -8,33 +8,44 @@ import {
   type Suggestion,
 } from "./api";
 import { applyDocumentLang, formatPage, loadLang, saveLang, t, type Lang } from "./i18n";
+import { ReportSummary } from "./ReportSummary";
+import logo from "./assets/logo.png";
+
+// Set true to restore the AI response datatable.
+const SHOW_PREVIEW_DATATABLE = false;
 
 function newSessionId(): string {
   return `finance-${crypto.randomUUID()}`;
 }
 
-function BrandIcon({ className = "h-5 w-5" }: { className?: string }) {
+const DIAMOND_WIDTH = 16;
+const DIAMOND_HEIGHT = 12;
+const IMAGE_HEIGHT = (223 / 219) * DIAMOND_HEIGHT;
+const IMAGE_LEFT = -(3 / 294) * DIAMOND_WIDTH;
+const IMAGE_TOP = -(2 / 219) * DIAMOND_HEIGHT;
+
+function AssistantAvatar() {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M7 8.5V7a5 5 0 0 1 10 0v1.5"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-      <path
-        d="M5.5 10.5h2.2A1.3 1.3 0 0 1 9 11.8v2.4A1.3 1.3 0 0 1 7.7 15.5H5.5A1.5 1.5 0 0 1 4 14V12a1.5 1.5 0 0 1 1.5-1.5Zm13 0h-2.2A1.3 1.3 0 0 0 15 11.8v2.4a1.3 1.3 0 0 0 1.3 1.3h2.2A1.5 1.5 0 0 0 20 14v-2a1.5 1.5 0 0 0-1.5-1.5Z"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path d="M9 15.5v.7a3 3 0 0 0 6 0v-.7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
+    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black">
+      <span className="relative block overflow-hidden" style={{ width: DIAMOND_WIDTH, height: DIAMOND_HEIGHT }}>
+        <img
+          src={logo}
+          alt=""
+          className="absolute max-w-none invert"
+          style={{
+            height: IMAGE_HEIGHT,
+            width: "auto",
+            left: IMAGE_LEFT,
+            top: IMAGE_TOP,
+          }}
+        />
+      </span>
+    </div>
   );
 }
 
 function SuggestionIcon({ id }: { id: string }) {
-  const common = "h-5 w-5 text-brand";
+  const common = "h-5 w-5 text-ink";
   if (id === "yesterday") {
     return (
       <svg className={common} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -96,7 +107,7 @@ export default function App() {
       .then((label) => {
         if (!cancelled) {
           setHealthLabel(label);
-          setConnected(label === t(lang).connected);
+          setConnected(label === t(lang).ready);
         }
       })
       .catch(() => {
@@ -151,159 +162,182 @@ export default function App() {
   const showWelcome = messages.length === 0;
 
   return (
-    <div className="flex h-screen flex-col bg-mist">
-      <header className="flex items-center justify-between gap-4 border-b border-line bg-white px-4 py-3 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand text-white shadow-soft">
-            <BrandIcon className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="truncate text-base font-semibold text-slate-900 sm:text-lg">{strings.title}</h1>
-            <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-              <span
-                className={`inline-block h-2 w-2 rounded-full ${connected ? "bg-emerald-500" : "bg-rose-500"}`}
+    <div className="flex h-screen flex-col bg-mist text-ink">
+      <header className="h-[68px] shrink-0 bg-black">
+        <div className="flex h-full items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <div className="h-8 w-8 shrink-0 overflow-hidden sm:h-9 sm:w-auto">
+              <img
+                src={logo}
+                alt=""
+                className="h-8 w-auto max-w-none object-contain object-left invert sm:h-9"
               />
-              {healthLabel}
-            </p>
+            </div>
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-semibold text-[#F5C400] sm:text-base">{strings.title}</h1>
+              <p className="hidden truncate text-xs text-[#A3A3A3] sm:block">{strings.subtitle}</p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          <div className="flex rounded-full border border-line bg-mist p-0.5 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => changeLang("en")}
-              className={`rounded-full px-3 py-1.5 transition ${
-                lang === "en" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium sm:px-3 ${
+                connected
+                  ? "border-white/10 bg-[#1A1A1A] text-white"
+                  : "border-amber-500/30 bg-[#1A1A1A] text-amber-300"
               }`}
             >
-              {strings.langEn}
-            </button>
+              <span className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-white" : "bg-amber-400"}`} />
+              <span>{connected ? strings.ready : healthLabel}</span>
+            </span>
             <button
               type="button"
-              onClick={() => changeLang("ar")}
-              className={`rounded-full px-3 py-1.5 transition ${
-                lang === "ar" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
-              }`}
+              onClick={startNewChat}
+              disabled={messages.length === 0}
+              aria-label={strings.newChat}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#1A1A1A] px-2.5 py-1.5 text-xs font-medium text-white transition hover:border-white/25 hover:bg-[#242424] disabled:cursor-not-allowed disabled:opacity-45 sm:px-3"
             >
-              {strings.langAr}
+              <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M12 7v6M9 10h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+              <span className="hidden sm:inline">{strings.newChat}</span>
             </button>
+            <div role="group" aria-label="Language" className="inline-flex items-center gap-1 text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => changeLang("en")}
+                className={`rounded-full px-2 py-1.5 transition sm:px-2.5 ${
+                  lang === "en"
+                    ? "bg-[#F5C400] text-black"
+                    : "border border-white/10 bg-[#1A1A1A] text-white hover:border-white/25"
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => changeLang("ar")}
+                className={`rounded-full px-2 py-1.5 transition sm:px-2.5 ${
+                  lang === "ar"
+                    ? "bg-[#F5C400] text-black"
+                    : "border border-white/10 bg-[#1A1A1A] text-white hover:border-white/25"
+                }`}
+              >
+                AR
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={startNewChat}
-            className="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-brand hover:text-brand sm:px-4"
-          >
-            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M12 5v14M5 12h14"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-              <path
-                d="M20 12a8 8 0 1 1-3.2-6.4"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-              />
-            </svg>
-            <span className="hidden sm:inline">{strings.newChat}</span>
-          </button>
         </div>
       </header>
 
       <main ref={threadRef} className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 overflow-y-auto px-4 py-6">
         {showWelcome && (
           <section className="mx-auto my-auto w-full max-w-2xl pb-8 text-center">
-            <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-soft text-brand">
-              <BrandIcon className="h-8 w-8 opacity-80" />
-            </div>
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">{strings.welcomeTitle}</h2>
-            <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-slate-500">{strings.welcomeBody}</p>
+            <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">{strings.welcomeTitle}</h2>
+            <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-ink/70">{strings.welcomeBody}</p>
             <div className="mt-8 grid gap-3 text-start sm:grid-cols-2 md:grid-cols-3">
               {suggestions.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => ask(item.query)}
-                  className="flex items-center gap-3 rounded-2xl border border-line bg-white px-4 py-4 text-start shadow-soft transition hover:border-brand/40 hover:shadow"
+                  className="flex items-center gap-3 rounded-2xl border border-line bg-paper px-4 py-4 text-start transition hover:border-ink"
                 >
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sun">
                     <SuggestionIcon id={item.id} />
                   </span>
-                  <span className="text-sm font-medium leading-5 text-slate-800">{item.label}</span>
+                  <span className="text-sm font-medium leading-5">{item.label}</span>
                 </button>
               ))}
             </div>
           </section>
         )}
 
-        {messages.map((message) => (
-          <article
-            key={message.id}
-            className={message.role === "user" ? "ms-auto max-w-2xl" : "max-w-full"}
-          >
-            <div
-              className={
-                message.role === "user"
-                  ? "rounded-2xl bg-brand px-4 py-3 text-sm text-white"
-                  : "rounded-2xl border border-line bg-white px-4 py-3 text-sm leading-6 text-slate-800 shadow-soft"
-              }
-            >
-              <p className="whitespace-pre-wrap">{message.text}</p>
-              {message.response?.download_url && !hasPreviewRows(message.response.preview) && (
-                <a
-                  className="mt-3 inline-flex rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white"
-                  href={message.response.download_url}
-                >
-                  {strings.exportExcel}
-                </a>
-              )}
-              {hasPreviewRows(message.response?.preview) && message.response?.preview && (
-                <Preview
-                  preview={message.response.preview}
-                  downloadUrl={message.response.download_url}
-                  lang={lang}
-                />
-              )}
-            </div>
-          </article>
-        ))}
-        {busy && <p className="text-sm text-slate-500">{strings.busy}</p>}
+        {messages.map((message) =>
+          message.role === "user" ? (
+            <article key={message.id} className="flex justify-end">
+              <div
+                dir="auto"
+                className="max-w-[80%] rounded-[28px] rounded-ee-none bg-[#F5C400] px-5 py-3 text-start text-sm font-normal leading-relaxed text-black"
+              >
+                <p className="whitespace-pre-wrap break-words">{message.text}</p>
+              </div>
+            </article>
+          ) : (
+            <article key={message.id} className="flex max-w-full items-start gap-3">
+              <AssistantAvatar />
+              <div className="min-w-0 max-w-[92%] flex-1 rounded-2xl rounded-ss-sm border border-line bg-paper px-4 py-3.5 text-start text-[15px] leading-[1.7] text-ink shadow-sm sm:max-w-[88%]">
+                <p className="whitespace-pre-wrap">{message.text}</p>
+                {message.response?.download_url && !hasPreviewRows(message.response.preview) && (
+                  <a
+                    className="mt-3 inline-flex rounded-full bg-ink px-4 py-2 text-sm font-semibold text-bureau"
+                    href={message.response.download_url}
+                  >
+                    {strings.exportExcel}
+                  </a>
+                )}
+                {hasPreviewRows(message.response?.preview) && message.response?.preview && (
+                  SHOW_PREVIEW_DATATABLE ? (
+                    <Preview
+                      preview={message.response.preview}
+                      downloadUrl={message.response.download_url}
+                      lang={lang}
+                    />
+                  ) : (
+                    <ReportSummary
+                      preview={message.response.preview}
+                      downloadUrl={message.response.download_url}
+                      lang={lang}
+                    />
+                  )
+                )}
+              </div>
+            </article>
+          ),
+        )}
+        {busy && (
+          <div className="flex items-start gap-3">
+            <AssistantAvatar />
+            <p className="rounded-2xl rounded-ss-sm border border-line bg-paper px-4 py-3 text-sm text-ink/70 shadow-sm">{strings.busy}</p>
+          </div>
+        )}
         {error && <p className="text-sm text-red-700">{error}</p>}
       </main>
 
       <form
-        className="px-4 pb-4 pt-2"
+        className="px-4 pb-3 pt-1"
         onSubmit={(event) => {
           event.preventDefault();
           void ask(draft);
         }}
       >
-        <div className="mx-auto w-full max-w-4xl">
-          <div className="flex items-center gap-2 rounded-full border border-line bg-white px-3 py-2 shadow-soft focus-within:border-brand/50 focus-within:ring-2 focus-within:ring-brand/20">
-            <input
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              placeholder={strings.placeholder}
-              className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm text-slate-800 outline-none placeholder:text-slate-400"
-              aria-label={strings.ariaQuestion}
-            />
-            <button
-              type="submit"
-              disabled={busy || !draft.trim()}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-white transition disabled:opacity-40"
-              aria-label={strings.send}
-            >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </div>
-          <p className="mt-2 text-center text-[11px] text-slate-400">{strings.footer}</p>
+        <div className="mx-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-line bg-paper px-4 py-2.5 shadow-sm focus-within:border-ink">
+          <input
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={strings.placeholder}
+            className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-ink outline-none placeholder:text-ink/40"
+            aria-label={strings.ariaQuestion}
+          />
+          <button
+            type="submit"
+            disabled={busy || !draft.trim()}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-black text-[#F5C400] transition hover:bg-[#1A1A1A] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+            aria-label={strings.send}
+          >
+            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
         </div>
       </form>
+
+      <footer className="flex items-center justify-between gap-3 bg-bureau px-4 py-2 text-[11px] font-medium text-ink sm:px-6">
+        <span className="shrink-0">{strings.footerProduct}</span>
+        <span className="min-w-0 truncate text-center">{strings.footer}</span>
+        <span className="shrink-0">{strings.version}</span>
+      </footer>
     </div>
   );
 }
@@ -317,7 +351,7 @@ const CLEAR_REMARKS = new Set(["matched", "no issues", "successfully reconciled"
 const WIDE_TEXT_COLUMNS = new Set(["Description", "Channel", "Report Type"]);
 
 function columnClass(column: string | undefined, header: boolean): string {
-  const base = header ? "px-2 py-2 font-semibold" : "px-2 py-2 align-top text-slate-700";
+  const base = header ? "px-2 py-2 font-semibold" : "px-2 py-2 align-top text-ink";
   if (column === "Remark" || column === "Remarks") {
     return `w-72 min-w-72 whitespace-normal ${base}`;
   }
@@ -364,10 +398,10 @@ function Preview({
   return (
     <div className="mt-4">
       <div className="flex items-start justify-between gap-3">
-        <h3 className="text-sm font-semibold text-slate-900">{preview.title}</h3>
+        <h3 className="text-sm font-semibold text-ink">{preview.title}</h3>
         {downloadUrl && (
           <a
-            className="inline-flex shrink-0 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white"
+            className="inline-flex shrink-0 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-bureau"
             href={downloadUrl}
           >
             {strings.exportExcel}
@@ -378,8 +412,8 @@ function Preview({
         <dl className="mt-2 grid grid-cols-2 gap-2 md:grid-cols-3">
           {totals.map(([key, value]) => (
             <div key={key} className="rounded-lg bg-mist px-3 py-2">
-              <dt className="text-[11px] uppercase tracking-wide text-slate-500">{key.replaceAll("_", " ")}</dt>
-              <dd className="text-sm font-semibold text-slate-900">{value}</dd>
+              <dt className="text-[11px] uppercase tracking-wide text-ink/50">{key.replaceAll("_", " ")}</dt>
+              <dd className="text-sm font-semibold text-ink">{value}</dd>
             </div>
           ))}
         </dl>
@@ -387,7 +421,7 @@ function Preview({
       <div className="mt-3 overflow-x-auto">
         <table className="min-w-full border-collapse text-start text-xs">
           <thead>
-            <tr className="bg-brand text-white">
+            <tr className="bg-ink text-bureau">
               {preview.columns.map((column) => (
                 <th key={column} className={columnClass(column, true)}>
                   {column}
@@ -397,7 +431,7 @@ function Preview({
           </thead>
           <tbody>
             {visibleRows.map((row, index) => (
-              <tr key={`${row[0]}-${start + index}`} className={index % 2 ? "bg-mist" : "bg-white"}>
+              <tr key={`${row[0]}-${start + index}`} className={index % 2 ? "bg-mist" : "bg-paper"}>
                 {row.map((cell, cellIndex) => (
                   <td
                     key={`${start + index}-${cellIndex}`}
@@ -411,14 +445,14 @@ function Preview({
           </tbody>
         </table>
       </div>
-      <div className="mt-3 flex items-center justify-between gap-3 text-xs text-slate-600">
+        <div className="mt-3 flex items-center justify-between gap-3 text-xs text-ink/70">
         <p>{formatPage(lang, currentPage, pageCount, totalRows)}</p>
         <div className="flex gap-2">
           <button
             type="button"
             disabled={currentPage <= 1}
             onClick={() => setPage(currentPage - 1)}
-            className="rounded-full border border-line bg-white px-3 py-1 font-semibold text-slate-800 disabled:opacity-40"
+            className="rounded-full border border-line bg-paper px-3 py-1 font-semibold text-ink disabled:opacity-40"
           >
             {strings.previous}
           </button>
@@ -426,7 +460,7 @@ function Preview({
             type="button"
             disabled={currentPage >= pageCount}
             onClick={() => setPage(currentPage + 1)}
-            className="rounded-full border border-line bg-white px-3 py-1 font-semibold text-slate-800 disabled:opacity-40"
+            className="rounded-full border border-line bg-paper px-3 py-1 font-semibold text-ink disabled:opacity-40"
           >
             {strings.next}
           </button>

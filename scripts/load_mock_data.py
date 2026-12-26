@@ -1,8 +1,8 @@
 """Shift the mock workbook onto business today and load it.
 
-The latest sample day becomes business today. Daily CSVs are written under
-the CRM and ERP lake prefixes, then the existing sync fills the 7-day Cosmos
-window. Invoice numbers are left unchanged.
+The latest sample day becomes business today. Daily CSV or Parquet files are
+written under the CRM and ERP lake prefixes, then the existing sync fills the
+7-day Cosmos window. Invoice numbers are left unchanged.
 """
 
 from __future__ import annotations
@@ -145,6 +145,31 @@ def render_csv(headers: list[str], rows: list[dict[str, object]]) -> bytes:
     for row in rows:
         writer.writerow({header: format_cell(row.get(header)) for header in headers})
     return buffer.getvalue().encode("utf-8")
+
+
+def render_parquet(headers: list[str], rows: list[dict[str, object]]) -> bytes:
+    """Write the same string cells as the CSV loader so the lake reader stays unchanged."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    arrays = [
+        pa.array([format_cell(row.get(header)) for row in rows], type=pa.string())
+        for header in headers
+    ]
+    table = pa.Table.from_arrays(arrays, names=headers)
+    buffer = io.BytesIO()
+    pq.write_table(table, buffer)
+    return buffer.getvalue()
+
+
+def lake_extension(file_format: str) -> str:
+    return ".parquet" if file_format.strip().lower() == "parquet" else ".csv"
+
+
+def render_daily_file(headers: list[str], rows: list[dict[str, object]], file_format: str) -> bytes:
+    if file_format.strip().lower() == "parquet":
+        return render_parquet(headers, rows)
+    return render_csv(headers, rows)
 
 
 def _relative_to_prefix(prefix: str, path: str) -> str | None:
@@ -337,12 +362,20 @@ def _delete_blob_tree(config, prefix: str) -> int:
     return removed
 
 
-def upload_daily_csvs(filesystem, prefix: str, headers: list[str], grouped: dict[date, list[dict[str, object]]]) -> int:
+def upload_daily_files(
+    filesystem,
+    prefix: str,
+    headers: list[str],
+    grouped: dict[date, list[dict[str, object]]],
+    file_format: str,
+) -> int:
     root = prefix.strip("/")
+    extension = lake_extension(file_format)
     written = 0
     for day in sorted(grouped):
-        path = f"{root}/{day.isoformat()}.csv" if root else f"{day.isoformat()}.csv"
-        content = render_csv(headers, grouped[day])
+        name = f"{day.isoformat()}{extension}"
+        path = f"{root}/{name}" if root else name
+        content = render_daily_file(headers, grouped[day], file_format)
         filesystem.get_file_client(path).upload_data(content, overwrite=True)
         written += 1
         logger.info("Uploaded %s (%s rows)", path, len(grouped[day]))
@@ -437,6 +470,19 @@ def load_workbook(workbook_path: Path | None, *, today: date | None = None, sync
     if crm_skipped or erp_skipped:
         print(f"Skipped rows with no business date: CRM {crm_skipped}, ERP {erp_skipped}.")
 
+    filesystem = _filesystem(settings)
+    crm_prefix = settings.path_for_source("crm")
+    erp_prefix = settings.path_for_source("erp")
+    removed_crm = delete_direct_files(filesystem, crm_prefix)
+    removed_erp = delete_direct_files(filesystem, erp_prefix)
+    print(f"Removed previous lake files: {crm_prefix} {removed_crm}, {erp_prefix} {removed_erp}.")
+    file_format = settings.lake_file_format
+    crm_files = upload_daily_files(filesystem, crm_prefix, crm_headers, crm_days, file_format)
+    erp_files = upload_daily_files(filesystem, erp_prefix, erp_headers, erp_days, file_format)
+    print(f"Lake files written ({file_format}): {crm_prefix} {crm_files}, {erp_prefix} {erp_files}.")
+    removed_reports = delete_report_blobs(settings)
+    print(f"Removed stored reports: {removed_reports}.")
+
     try:
         from services.cosmos.store import CosmosTransactionStore
 
@@ -446,18 +492,6 @@ def load_workbook(workbook_path: Path | None, *, today: date | None = None, sync
         _firewall_exit(exc)
         raise
     print(f"Removed Cosmos transactions: {removed_transactions}.")
-    removed_reports = delete_report_blobs(settings)
-    print(f"Removed stored reports: {removed_reports}.")
-
-    filesystem = _filesystem(settings)
-    crm_prefix = settings.path_for_source("crm")
-    erp_prefix = settings.path_for_source("erp")
-    removed_crm = delete_direct_files(filesystem, crm_prefix)
-    removed_erp = delete_direct_files(filesystem, erp_prefix)
-    print(f"Removed previous lake files: {crm_prefix} {removed_crm}, {erp_prefix} {removed_erp}.")
-    crm_files = upload_daily_csvs(filesystem, crm_prefix, crm_headers, crm_days)
-    erp_files = upload_daily_csvs(filesystem, erp_prefix, erp_headers, erp_days)
-    print(f"Lake files written: {crm_prefix} {crm_files}, {erp_prefix} {erp_files}.")
     sync_cached_window(settings, anchor)
 
 
@@ -475,7 +509,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--sync-only",
         action="store_true",
-        help="Skip the workbook upload and sync the daily CSVs already in the Data Lake.",
+        help="Skip the workbook upload and sync the daily files already in the Data Lake.",
     )
     args = parser.parse_args(argv)
     if args.sync_only:

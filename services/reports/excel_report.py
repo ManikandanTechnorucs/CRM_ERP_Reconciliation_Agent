@@ -164,17 +164,49 @@ def _write_table(worksheet: Worksheet, headers: list[str], rows: list[list[objec
     worksheet.sheet_view.showGridLines = False
 
 
+def _write_ranking(worksheet: Worksheet, ranking: dict) -> None:
+    title = str(ranking.get("title") or "Ranking")
+    headers = [str(column) for column in ranking.get("columns") or []]
+    rows = [[str(cell) for cell in row] for row in ranking.get("rows") or []]
+    worksheet.sheet_properties.tabColor = "1F7A4D"
+    worksheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=max(1, len(headers)))
+    worksheet.cell(1, 1, title).font = TITLE_FONT
+    worksheet.row_dimensions[1].height = 24
+    _apply_header(worksheet, headers or ["Ranking"], 2)
+    for row_index, row in enumerate(rows, start=3):
+        for column, value in enumerate(row, start=1):
+            cell = worksheet.cell(row_index, column, value)
+            cell.border = THIN
+            cell.font = Font(name="Calibri", size=11)
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+            if (row_index % 2) == 0:
+                cell.fill = ZEBRA_FILL
+        worksheet.row_dimensions[row_index].height = 22
+    last_row = max(2, 2 + len(rows))
+    worksheet.auto_filter.ref = f"A2:{get_column_letter(max(1, len(headers)))}{last_row}"
+    _fit_columns(worksheet, [28, 18, 18, 16, 16, 14][: max(1, len(headers))] or [28])
+    worksheet.freeze_panes = "A3"
+    worksheet.sheet_view.showGridLines = False
+
+
 def build_workbook(
     summary: SummaryReport,
     contributions: list[Contribution],
     *,
     subtitle: str,
     run_info: list[tuple[str, str]],
+    ranking: dict | None = None,
 ) -> bytes:
     """Create the summary workbook plus exception, cross-date, duplicate, and run sheets."""
     workbook = Workbook()
-    summary_sheet = workbook.active
-    summary_sheet.title = "Summary"
+    if ranking:
+        ranking_sheet = workbook.active
+        ranking_sheet.title = "Ranking"
+        _write_ranking(ranking_sheet, ranking)
+        summary_sheet = workbook.create_sheet("Summary")
+    else:
+        summary_sheet = workbook.active
+        summary_sheet.title = "Summary"
     _write_summary(summary_sheet, summary, subtitle)
 
     exception_headers = [

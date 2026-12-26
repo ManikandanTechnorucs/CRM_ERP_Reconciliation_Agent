@@ -32,7 +32,11 @@ def test_preview_blanks_clean_remarks_and_keeps_issues():
     )
     lines = clean.lines + mismatch.lines
     summary = build_summary(lines)
-    preview = summary_preview(summary)
+    preview = summary_preview(summary, lines)
+    assert preview["totals"]["matched"] == "1"
+    assert preview["totals"]["mismatched"] == "1"
+    assert preview["totals"]["amount_differs"] == "1"
+    assert preview["totals"]["crm_enquiries"] != ""
     remarks = [row[-1] for row in preview["rows"]]
 
     assert preview["truncated"] is False

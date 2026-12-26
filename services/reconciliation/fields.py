@@ -140,6 +140,7 @@ FIELD_LABELS.update(
         "crm_payment_reference": "CRM Payment reference",
         "transaction_status": "Transaction status",
         "subject": "Transaction",
+        "amount": "Amount",
     }
 )
 

@@ -22,6 +22,17 @@ def _as_bool(name: str, default: bool = False) -> bool:
     return raw in {"1", "true", "yes", "y", "on"}
 
 
+def _openai_endpoint(raw: str) -> str:
+    """Keep the Azure OpenAI resource root. SDK paths must not include /openai/v1."""
+    endpoint = raw.strip().rstrip("/")
+    lowered = endpoint.lower()
+    for suffix in ("/openai/v1", "/openai"):
+        if lowered.endswith(suffix):
+            endpoint = endpoint[: -len(suffix)]
+            break
+    return endpoint.rstrip("/")
+
+
 def _as_int(name: str, default: int, minimum: int | None = None) -> int:
     raw = os.getenv(name, "").strip()
     try:
@@ -199,7 +210,7 @@ class Config:
             cosmos_report_runs_container=os.getenv("COSMOS_REPORT_RUNS_CONTAINER", "report_runs").strip() or "report_runs",
             cosmos_conversations_container=os.getenv("COSMOS_CONVERSATIONS_CONTAINER", "conversations").strip() or "conversations",
             use_managed_identity=_as_bool("USE_MANAGED_IDENTITY", False),
-            azure_openai_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT", "").strip(),
+            azure_openai_endpoint=_openai_endpoint(os.getenv("AZURE_OPENAI_ENDPOINT", "")),
             azure_openai_api_key=os.getenv("AZURE_OPENAI_API_KEY", "").strip(),
             azure_openai_api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2024-10-21").strip() or "2024-10-21",
             azure_openai_chat_deployment=os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT", "").strip(),

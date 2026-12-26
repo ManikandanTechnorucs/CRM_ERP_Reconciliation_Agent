@@ -133,6 +133,46 @@ MESSAGES: dict[str, dict[Lang, str]] = {
         "en": "No differences were found for {scope}.",
         "ar": "لم يُعثر على اختلافات لـ {scope}.",
     },
+    "no_amount_variance": {
+        "en": "No paired amount variance transactions were found for {scope}.",
+        "ar": "لم يُعثر على معاملات فروقات مبلغ مقترنة لـ {scope}.",
+    },
+    "amount_variance_answer": {
+        "en": (
+            "For {scope}, {n} paired transactions have CRM and ERP amount differences. "
+            "CRM amount {crm_amount}, ERP amount {erp_amount}, amount variance {amount_variance}."
+        ),
+        "ar": (
+            "لـ {scope}، لدى {n} معاملة مقترنة فروقات بين مبلغي CRM وERP. "
+            "مبلغ CRM {crm_amount}، مبلغ ERP {erp_amount}، فرق المبلغ {amount_variance}."
+        ),
+    },
+    "crm_only_answer": {
+        "en": "For {scope}, {n} CRM-only transactions totalling {crm_amount} are missing in ERP.",
+        "ar": "لـ {scope}، هناك {n} معاملة CRM فقط بإجمالي {crm_amount} ومفقودة في ERP.",
+    },
+    "erp_only_answer": {
+        "en": "For {scope}, {n} ERP-only transactions totalling {erp_amount} are missing in CRM.",
+        "ar": "لـ {scope}، هناك {n} معاملة ERP فقط بإجمالي {erp_amount} ومفقودة في CRM.",
+    },
+    "duplicate_answer": {
+        "en": "For {scope}, {n} duplicate transactions were found. CRM amount {crm_amount}, ERP amount {erp_amount}.",
+        "ar": "لـ {scope}، تم العثور على {n} معاملة مكررة. مبلغ CRM {crm_amount}، مبلغ ERP {erp_amount}.",
+    },
+    "field_difference_answer": {
+        "en": (
+            "For {scope}, {n} transactions differ on {names}. "
+            "CRM amount {crm_amount}, ERP amount {erp_amount}, amount variance {amount_variance}."
+        ),
+        "ar": (
+            "لـ {scope}، تختلف {n} معاملات في {names}. "
+            "مبلغ CRM {crm_amount}، مبلغ ERP {erp_amount}، فرق المبلغ {amount_variance}."
+        ),
+    },
+    "invoice_samples": {
+        "en": " Invoices: {invoices}.",
+        "ar": " الفواتير: {invoices}.",
+    },
     "list_totals": {
         "en": (
             "For {scope}, there are {crm_enquiries} CRM transactions totalling {crm_amount} "
@@ -283,6 +323,10 @@ MESSAGES: dict[str, dict[Lang, str]] = {
     "group_dates": {"en": "dates", "ar": "تواريخ"},
     "group_customer": {"en": "customer", "ar": "عميل"},
     "group_customers": {"en": "customers", "ar": "عملاء"},
+    "group_report_type": {"en": "report type", "ar": "نوع تقرير"},
+    "group_report_types": {"en": "report types", "ar": "أنواع تقارير"},
+    "group_payment_source": {"en": "payment source", "ar": "مصدر دفع"},
+    "group_payment_sources": {"en": "payment sources", "ar": "مصادر دفع"},
 }
 
 

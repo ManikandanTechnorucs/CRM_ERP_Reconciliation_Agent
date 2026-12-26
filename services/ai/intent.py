@@ -111,6 +111,16 @@ _BAD_VALUES = frozenset(
         "present",
         "report",
         "reports",
+        "variance",
+        "variances",
+        "differs",
+        "differ",
+        "different",
+        "crm-only",
+        "erp-only",
+        "crm only",
+        "erp only",
+        "only",
     }
 )
 _LEAD_WORDS = frozenset(
@@ -187,6 +197,8 @@ class QueryIntent:
     answer: str | None = None
     language: str = "en"
     extras: dict = field(default_factory=dict)
+    wants_details: bool = False
+    category: str = ""
 
     def __post_init__(self) -> None:
         if not self.operation:
@@ -433,6 +445,41 @@ def _default_operator(field_name: str, explicit: str) -> str:
     return "equals"
 
 
+_DETAIL_SUFFIX = re.compile(
+    r"(?:\s+(?:transaction|invoice))?\s+(?:details?|transactions?)$",
+    re.IGNORECASE,
+)
+_PERSON_AFTER_ANALYZE = re.compile(
+    r"\b(?:analyze|analyse|analysis)\s+(?:the\s+)?(?:customer\s+)?"
+    r"([A-Z][\w'&-]+(?:\s+[A-Z][\w'&.-]+)+)",
+)
+_PERSON_BEFORE_DETAILS = re.compile(
+    r"\b([A-Z][\w'&-]+(?:\s+[A-Z][\w'&.-]+)+)\s+(?:transaction\s+)?details\b",
+)
+
+
+def _trim_customer_value(value: str) -> str:
+    cleaned = " ".join(value.strip(" .,'\"").split())
+    trimmed = _DETAIL_SUFFIX.sub("", cleaned).strip(" .,'\"")
+    return trimmed or cleaned
+
+
+def _person_name_filter(text: str) -> str:
+    if re.search(r"\b(?:CRM-INV|INV)-[A-Za-z0-9-]+\b", text, re.IGNORECASE):
+        return ""
+    if not re.search(r"\b(analyse|analyze|analysis|details?)\b", text, re.IGNORECASE):
+        return ""
+    match = _PERSON_AFTER_ANALYZE.search(text) or _PERSON_BEFORE_DETAILS.search(text)
+    if not match:
+        return ""
+    value = _trim_customer_value(match.group(1))
+    if not value or value.split()[0].lower().rstrip(".") in _MONTHS:
+        return ""
+    if "report" in value.lower():
+        return ""
+    return value
+
+
 def _acceptable(value: str) -> bool:
     cleaned = " ".join(value.strip(" .,'\"").split())
     if not cleaned:
@@ -494,6 +541,8 @@ def extract_filters(text: str) -> tuple[FieldFilter, ...]:
             end = index + len(phrase)
             if lowered.startswith(phrase, index) and _boundary(text, index, end):
                 operator, value, value_end = _read_value(text, end)
+                if field_name == "customer":
+                    value = _trim_customer_value(value)
                 if _acceptable(value):
                     _add_filter(filters, field_name, operator, value)
                     spans.append((index, max(value_end, end)))
@@ -521,6 +570,8 @@ def extract_filters(text: str) -> tuple[FieldFilter, ...]:
     ):
         value = _trim_lead(match.group(1))
         if not value or value.lower().rstrip(".") in _MONTHS:
+            continue
+        if comparison_text(value) in {"crm only", "erp only", "crm-only", "erp-only"}:
             continue
         field_name = "report_type" if "report" in value.lower() else "subject"
         consider(match.start(), match.end(), field_name, "contains", value)
@@ -553,6 +604,10 @@ def extract_filters(text: str) -> tuple[FieldFilter, ...]:
         if value.lower() in _BAD_VALUES or value.split()[0].lower().rstrip(".") in _MONTHS:
             continue
         consider(match.start(), match.end(), "method_of_payment", "equals", value)
+    if not any(item.field in {"customer", "subject"} for item in filters):
+        person = _person_name_filter(text)
+        if person:
+            consider(0, len(text), "customer", "contains", person)
 
     unique: list[FieldFilter] = []
     seen: set[tuple[str, str, str]] = set()
@@ -564,16 +619,121 @@ def extract_filters(text: str) -> tuple[FieldFilter, ...]:
     return tuple(unique)
 
 
+_DIFF_WORDS = re.compile(
+    r"\b(varian(?:ce|ces)|differ(?:s|ence|ences|ent|ing)?|mismatch(?:es|ed)?)\b|"
+    r"(فرق|فروقات|اختلاف|تباين)",
+    re.IGNORECASE,
+)
+_DETAIL_WORDS = re.compile(
+    r"\b(analyse|analyze|analysis|transaction details|invoice details|show the invoices|"
+    r"list the (?:transactions|invoices|records)|give me the (?:records|invoices)|"
+    r"give me the .+ transactions|invoice references)\b|"
+    r"(حلل|تحليل|تفاصيل المعاملات|اعرض الفواتير)",
+    re.IGNORECASE,
+)
+_CRM_ONLY = re.compile(
+    r"\bcrm[\s-]*only\b|\bonly in crm\b|\bpresent only in crm\b|"
+    r"\bin crm but not(?: in)? erp\b|\bmissing(?: in| from)? erp\b|\bnot in erp\b|"
+    r"(موجود(?:ة)? في crm فقط|مفقود(?:ة)? في erp|crm فقط)",
+    re.IGNORECASE,
+)
+_ERP_ONLY = re.compile(
+    r"\berp[\s-]*only\b|\bonly in erp\b|\bpresent only in erp\b|"
+    r"\bin erp but not(?: in)? crm\b|\bmissing(?: in| from)? crm\b|\bnot in crm\b|"
+    r"(موجود(?:ة)? في erp فقط|مفقود(?:ة)? في crm|erp فقط)",
+    re.IGNORECASE,
+)
+_CATEGORY_FILTER_VALUES = frozenset(
+    {
+        "crm-only",
+        "erp-only",
+        "crm only",
+        "erp only",
+        "only",
+        "differs",
+        "differ",
+        "variance",
+        "variances",
+        "difference",
+        "differences",
+        "mismatch",
+        "mismatches",
+    }
+)
+
+
+def wants_details(text: str) -> bool:
+    return bool(_DETAIL_WORDS.search(text or ""))
+
+
+def _named_difference_fields(lowered: str) -> list[str]:
+    fields: list[str] = []
+    differ = bool(_DIFF_WORDS.search(lowered))
+    if re.search(r"\bvat\b", lowered) and (differ or "compare" in lowered or "values" in lowered):
+        fields.append("vat")
+    if "unit price" in lowered and differ:
+        fields.append("unit_price")
+    if re.search(r"\b(total price|total amount)\b", lowered) and differ:
+        fields.append("total_price")
+    if re.search(r"\b(amounts?|totals)\b", lowered) and differ:
+        fields.append("amount")
+    if re.search(r"\bcrm\b.+\berp\b.+\bamounts?\b|\bamounts?\b.+\bcrm\b.+\berp\b", lowered) and differ:
+        fields.append("amount")
+    if re.search(r"\bpayment methods?\b|\bmethods? of payment\b", lowered) and differ:
+        fields.append("method_of_payment")
+    if "payment reference" in lowered and differ:
+        fields.append("superapp_payment_number")
+    if re.search(r"\bcustomers?\b", lowered) and differ and "this customer" not in lowered:
+        fields.append("customer")
+    if re.search(r"\bchannels?\b", lowered) and differ:
+        fields.append("channel")
+    if re.search(r"\breport types?\b|\breport names?\b", lowered) and differ:
+        fields.append("report_type")
+    if re.search(r"\bpayment sources?\b|\bpayment channels?\b", lowered) and differ:
+        fields.append("payment_source")
+    return list(dict.fromkeys(fields))
+
+
+def category_for(status: str | None, difference_fields: tuple[str, ...], operation: str = "") -> str:
+    if status == "missing_in_erp":
+        return "crm_only"
+    if status == "missing_in_crm":
+        return "erp_only"
+    if status == "duplicate":
+        return "duplicate"
+    if "amount" in difference_fields or "total_price" in difference_fields:
+        return "amount_variance"
+    mapping = {
+        "channel": "channel_difference",
+        "customer": "customer_difference",
+        "method_of_payment": "payment_method_difference",
+        "report_type": "report_type_difference",
+        "payment_source": "payment_source_difference",
+        "unit_price": "amount_variance",
+        "vat": "vat_difference",
+    }
+    for field_name in difference_fields:
+        if field_name in mapping:
+            return mapping[field_name]
+    if status in {"issues", "field_mismatch"}:
+        return "issues"
+    if operation == "report":
+        return "overall"
+    return ""
+
+
 def _status_and_difference(text: str) -> tuple[str | None, tuple[str, ...]]:
     lowered = text.lower()
     status = None
-    fields: list[str] = []
+    fields = _named_difference_fields(lowered)
     only_mismatch = bool(re.search(r"\bonly\b", lowered) and re.search(r"\bmismatch", lowered))
-    if "missing in erp" in lowered or "missing erp" in lowered:
+    if _CRM_ONLY.search(text) and not _ERP_ONLY.search(text):
         status = "missing_in_erp"
-    elif "missing in crm" in lowered or "missing crm" in lowered:
+        fields = []
+    elif _ERP_ONLY.search(text):
         status = "missing_in_crm"
-    elif "duplicate" in lowered:
+        fields = []
+    elif "duplicate" in lowered or "مكرر" in text:
         status = "duplicate"
     elif "cross-date" in lowered or "cross date" in lowered or re.search(r"\bdelayed\b", lowered):
         status = "cross_date_match"
@@ -581,29 +741,97 @@ def _status_and_difference(text: str) -> tuple[str | None, tuple[str, ...]]:
         status = "unsuccessful"
     elif only_mismatch:
         status = "field_mismatch"
-    elif re.search(r"\b(differ\w*|mismatch\w*)\b", lowered):
+    elif fields:
+        status = None
+    elif _DIFF_WORDS.search(lowered):
         status = "issues"
+    if "vat" in fields and "compare" in lowered and not _DIFF_WORDS.search(lowered):
+        status = None
+    return status, tuple(fields)
 
-    if re.search(r"\bvat\b", lowered) and re.search(r"\b(differ\w*|compare|mismatch\w*|values)\b", lowered):
-        fields.append("vat")
-        if "compare" in lowered and not re.search(r"\b(differ\w*|mismatch\w*)\b", lowered):
-            status = None
-    if "unit price" in lowered and re.search(r"\b(differ\w*|mismatch\w*|different)\b", lowered):
-        fields.append("unit_price")
-        status = None
-    if re.search(r"\b(total price|amounts?|totals)\b", lowered) and re.search(r"\b(differ\w*|mismatch\w*|different)\b", lowered):
-        fields.append("total_price")
-        status = None
-    if re.search(r"\bpayment method\b|\bmethod of payment\b", lowered) and re.search(r"\b(differ\w*|mismatch\w*)\b", lowered):
-        fields.append("method_of_payment")
-        status = None
-    if "payment reference" in lowered and re.search(r"\b(differ\w*|different|mismatch\w*)\b", lowered):
-        fields.append("superapp_payment_number")
-        status = None
-    if re.search(r"\bcustomer\b", lowered) and re.search(r"\b(differ\w*|different|mismatch\w*)\b", lowered) and "this customer" not in lowered:
-        fields.append("customer")
-        status = None
-    return status, tuple(dict.fromkeys(fields))
+
+def strip_category_filters(filters: tuple[FieldFilter, ...]) -> tuple[FieldFilter, ...]:
+    kept: list[FieldFilter] = []
+    for item in filters:
+        value = comparison_text(item.value)
+        if value in _CATEGORY_FILTER_VALUES or item.value.strip().lower() in _CATEGORY_FILTER_VALUES:
+            continue
+        kept.append(item)
+    return tuple(kept)
+
+
+_RANK_WORDS = re.compile(
+    r"\b(highest|most|top|ranking|rank|top-performing|top performing)\b|"
+    r"generates? the highest|generated the highest",
+    re.IGNORECASE,
+)
+_REVENUE_WORDS = re.compile(r"\b(revenue|revenues|amount|amounts)\b", re.IGNORECASE)
+_ALLOWED_GROUPS = {"channel", "date", "customer", "report_type", "payment_source"}
+
+
+def _rank_group(lowered: str) -> str | None:
+    if re.search(r"\breport types?\b|\breport names?\b", lowered):
+        return "report_type"
+    if re.search(r"\bpayment sources?\b", lowered):
+        return "payment_source"
+    if re.search(r"\bwhich date\b|\bwhat date\b|\bwhich day\b|\bby date\b", lowered):
+        return "date"
+    if re.search(r"\bcustomers?\b", lowered) and not re.search(r"\bchannels?\b", lowered):
+        return "customer"
+    if re.search(r"\bchannels?\b", lowered):
+        return "channel"
+    if re.search(r"\bcustomers?\b", lowered):
+        return "customer"
+    return None
+
+
+def detect_ranking(text: str) -> tuple[str, str] | None:
+    lowered = (text or "").lower()
+    group = _rank_group(lowered)
+    revenue_group = bool(re.search(r"\brevenue\b.+\bby\b|\bby\b.+\brevenue\b|\brevenue by\b", lowered))
+    ranking = bool(_RANK_WORDS.search(lowered)) or revenue_group or bool(
+        re.search(r"\bcompare\b.+\b(channels?|report types?|payment sources?|customers?)\b", lowered)
+    )
+    if re.search(r"\b(differ\w*|mismatch\w*)\b", lowered) and not ranking:
+        return None
+    if not ranking:
+        return None
+    if group is None:
+        group = "channel"
+    if re.search(r"\b(differ\w*|mismatch\w*|missing)\b", lowered):
+        metric = "difference_count"
+    elif _REVENUE_WORDS.search(lowered):
+        metric = "amount"
+    else:
+        metric = "count"
+    return group, metric
+
+
+def apply_question_category(intent: QueryIntent, text: str) -> QueryIntent:
+    intent.filters = strip_category_filters(intent.filters)
+    intent.wants_details = wants_details(text)
+    ranking = detect_ranking(text)
+    if ranking:
+        intent.operation = "rank"
+        intent.intent = "field_query"
+        intent.group_by, intent.metric = ranking
+        intent.status = None
+        intent.difference_fields = ()
+        intent.difference_field = None
+        intent.category = "rank"
+        return intent
+    status, differences = _status_and_difference(text)
+    if status or differences:
+        intent.status = status
+        intent.difference_fields = differences
+        intent.difference_field = differences[0] if differences else None
+        if intent.operation == "report" or (
+            intent.operation in {"list", "compare"} and not intent.invoices
+        ):
+            intent.operation = "explain"
+            intent.intent = "field_query"
+    intent.category = category_for(intent.status, intent.difference_fields, intent.operation)
+    return intent
 
 
 def _classify(
@@ -621,31 +849,18 @@ def _classify(
         use_context = True
     if re.search(r"\bexport\b", lowered):
         return "export", None, None, True, True, False
-    ranking = bool(re.search(r"\b(highest|most)\b", lowered)) or bool(
-        re.search(r"\bcompare\b.+\bchannels?\b|\bchannels?\b.+\bcompare\b", lowered)
-    )
+    ranking = detect_ranking(text)
     if ranking:
-        if re.search(r"\bwhich date\b|\bwhat date\b|\bwhich day\b", lowered):
-            group = "date"
-        elif "customer" in lowered and "channel" not in lowered:
-            group = "customer"
-        else:
-            group = "channel"
-        if re.search(r"\bamount\b", lowered):
-            metric = "amount"
-        elif re.search(r"\b(differ\w*|mismatch\w*|missing)\b", lowered):
-            metric = "difference_count"
-        else:
-            metric = "count"
+        group, metric = ranking
         return "rank", group, metric, use_context, inherit, single_invoice
     if re.search(r"\bcompare\b", lowered):
         return "compare", None, None, use_context, inherit, single_invoice
-    wants_report = bool(re.search(r"\b(reconciliation report|report for|the report|a report)\b", lowered)) or (
-        "reconcil" in lowered and "report" in lowered
-    )
+    wants_report = bool(
+        re.search(r"\b(reconciliation report|overall report|report for|the report|a report)\b", lowered)
+    ) or ("reconcil" in lowered and "report" in lowered)
     if wants_report and not filters and not invoices and not status and not differences:
         return "report", None, None, use_context, inherit, single_invoice
-    if status or differences or re.search(r"\b(differ\w*|mismatch\w*|missing|duplicate|unsuccessful)\b", lowered):
+    if status or differences or re.search(r"\b(differ\w*|mismatch\w*|missing|duplicate|unsuccessful|varian(?:ce|ces)|crm[\s-]*only|erp[\s-]*only)\b", lowered):
         return "explain", None, None, use_context, inherit, single_invoice
     other_filters = tuple(item for item in filters if item.field != "invoice_number")
     if invoices and not other_filters and re.search(r"\b(show|detail|details|invoice)\b", lowered):
@@ -685,6 +900,8 @@ def _make(
     single_invoice_context: bool = False,
     answer: str | None = None,
     language: str = "en",
+    wants_details: bool = False,
+    category: str = "",
 ) -> QueryIntent:
     intent = "reconciliation_report" if operation == "report" else "field_query"
     return QueryIntent(
@@ -704,6 +921,8 @@ def _make(
         single_invoice_context=single_invoice_context,
         answer=answer,
         language=normalize_lang(language),
+        wants_details=wants_details,
+        category=category,
     )
 
 
@@ -734,7 +953,7 @@ def parse_deterministic(
 
     start, end = _dates_from_text(text, today, day_first)
     invoices = extract_invoices(text)
-    filters = extract_filters(text)
+    filters = strip_category_filters(extract_filters(text))
     status, differences = _status_and_difference(text)
     operation, group_by, metric, use_context, inherit, single_invoice = _classify(text, filters, invoices, status, differences)
     lowered = text.lower()
@@ -763,23 +982,26 @@ def parse_deterministic(
     if operation == "report":
         if not (start and end):
             return _clarification("date", lang)
-        return _make("report", date_from=start, date_to=end, language=lang)
+        return apply_question_category(_make("report", date_from=start, date_to=end, language=lang), text)
     if not has_target and looks_like_finance(text):
         return _clarification("filters", lang)
-    return _make(
-        operation,
-        date_from=start,
-        date_to=end,
-        invoices=invoices,
-        filters=filters,
-        status=status,
-        difference_fields=differences,
-        group_by=group_by,
-        metric=metric,
-        use_context=use_context,
-        inherit_invoices=inherit,
-        single_invoice_context=single_invoice,
-        language=lang,
+    return apply_question_category(
+        _make(
+            operation,
+            date_from=start,
+            date_to=end,
+            invoices=invoices,
+            filters=filters,
+            status=status,
+            difference_fields=differences,
+            group_by=group_by,
+            metric=metric,
+            use_context=use_context,
+            inherit_invoices=inherit,
+            single_invoice_context=single_invoice,
+            language=lang,
+        ),
+        text,
     )
 
 
@@ -794,6 +1016,8 @@ def plan_to_dict(intent: QueryIntent) -> dict:
         "difference_fields": list(intent.difference_fields),
         "group_by": intent.group_by,
         "metric": intent.metric,
+        "wants_details": intent.wants_details,
+        "category": intent.category,
     }
 
 
@@ -875,6 +1099,8 @@ def _intent_from_payload(payload: dict, today: date, language: str = "en") -> Qu
     elif operation == "clarification":
         answer = question or _clarification(pending or "filters", lang).answer
     group_by = payload.get("group_by") or None
+    if group_by not in _ALLOWED_GROUPS:
+        group_by = None
     metric = payload.get("metric") or None
     intent_name = "reconciliation_report" if operation == "report" else operation
     if operation in {"list", "compare", "rank", "explain", "export"}:
@@ -930,6 +1156,13 @@ class IntentService:
             if parsed is not None:
                 if parsed.operation == "out_of_scope" and deterministic.operation in {"report", "list", "compare", "rank", "explain", "export"}:
                     return deterministic
+                named_customer = any(item.field in {"customer", "subject"} for item in deterministic.filters)
+                if (
+                    parsed.operation in {"out_of_scope", "clarification"}
+                    and named_customer
+                    and deterministic.operation in {"list", "compare", "explain"}
+                ):
+                    return deterministic
                 start, end = _dates_from_text(text, today, self.config.date_day_first)
                 if start and end:
                     parsed.date_from = start
@@ -948,7 +1181,7 @@ class IntentService:
                     parsed.difference_fields = deterministic.difference_fields
                     parsed.difference_field = deterministic.difference_field
                 parsed.language = lang
-                return parsed
+                return apply_question_category(parsed, text)
         return deterministic
 
     def _from_llm(self, message: str, today: date, context: dict | None, language: str = "en") -> QueryIntent | None:

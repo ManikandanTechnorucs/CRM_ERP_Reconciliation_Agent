@@ -17,7 +17,7 @@ from services.reconciliation.fields import COMPARE_FIELDS, MONEY_FIELDS, QUESTIO
 from services.reconciliation.models import Contribution, SourceRecord
 from services.reconciliation.normalizer import comparison_text, parse_money
 from services.reporting.service import date_label, display_remark, totals_from_lines
-from services.reporting.source import load_records
+from services.reporting.source import load_available_records, load_records
 from services.reports.excel_report import build_workbook, workbook_subtitle
 from services.reports.summary import build_summary, format_count, format_money
 
@@ -164,6 +164,12 @@ def _requested_diff(view: LineView, fields: tuple[str, ...], tolerance: Decimal)
     return any(_mentions(view.line, field_name) or _field_differs(view.crm, view.erp, field_name, tolerance) for field_name in fields)
 
 
+def _amount_differs(view: LineView, tolerance: Decimal) -> bool:
+    if view.crm is None or view.erp is None:
+        return False
+    return abs(view.line.amount_variance) > tolerance
+
+
 def _keep(view: LineView, intent: QueryIntent, tolerance: Decimal) -> bool:
     status = intent.status
     if status == "issues":
@@ -179,7 +185,12 @@ def _keep(view: LineView, intent: QueryIntent, tolerance: Decimal) -> bool:
             return False
     elif status and view.line.status != status:
         return False
-    if intent.difference_fields and not _requested_diff(view, intent.difference_fields, tolerance):
+    fields = intent.difference_fields
+    if "amount" in fields:
+        if not _amount_differs(view, tolerance):
+            return False
+        fields = tuple(field_name for field_name in fields if field_name not in {"amount", "total_price"})
+    if fields and not _requested_diff(view, fields, tolerance):
         return False
     return True
 
@@ -226,6 +237,8 @@ def _empty_answer(intent: QueryIntent, had_rows: bool) -> str:
         return t("no_duplicates", lang, scope=scope)
     if intent.status == "unsuccessful":
         return t("no_unsuccessful", lang, scope=scope)
+    if intent.category == "amount_variance" or "amount" in intent.difference_fields:
+        return t("no_amount_variance", lang, scope=scope)
     if intent.status in {"issues", "field_mismatch"} or intent.difference_fields:
         return t("no_differences", lang, scope=scope)
     return t("no_tx_for", lang, scope=scope)
@@ -279,6 +292,87 @@ def _issue_counts(lines: list[Contribution], language: str = "en") -> list[str]:
     if cross:
         notes.append(t("note_cross_short", lang, n=cross))
     return notes
+
+
+_CATEGORY_TITLES = {
+    "amount_variance": "Amount variance transactions",
+    "crm_only": "CRM-only transactions",
+    "erp_only": "ERP-only transactions",
+    "duplicate": "Duplicate transactions",
+    "channel_difference": "Channel differences",
+    "customer_difference": "Customer differences",
+    "payment_method_difference": "Payment method differences",
+    "report_type_difference": "Report type differences",
+    "payment_source_difference": "Payment source differences",
+    "vat_difference": "VAT differences",
+    "issues": "Differences",
+}
+
+
+def _preview_title(intent: QueryIntent, fallback: str) -> str:
+    return _CATEGORY_TITLES.get(intent.category, fallback)
+
+
+def _invoice_samples(views: list[LineView], limit: int = 8) -> str:
+    invoices = list(dict.fromkeys(_invoice_text(view) for view in views))
+    shown = invoices[:limit]
+    extra = len(invoices) - len(shown)
+    text = ", ".join(shown)
+    if extra > 0:
+        text += f", and {extra} more"
+    return text
+
+
+def _category_answer(views: list[LineView], intent: QueryIntent) -> str | None:
+    category = intent.category
+    if not category or category == "overall":
+        return None
+    lang = _lang(intent)
+    scope = _scope(intent)
+    totals = totals_from_lines([view.line for view in views])
+    n = len(views)
+    if category == "amount_variance":
+        text = t(
+            "amount_variance_answer",
+            lang,
+            scope=scope,
+            n=n,
+            crm_amount=totals["crm_amount"],
+            erp_amount=totals["erp_amount"],
+            amount_variance=totals["amount_variance"],
+        )
+    elif category == "crm_only":
+        text = t("crm_only_answer", lang, scope=scope, n=n, crm_amount=totals["crm_amount"])
+    elif category == "erp_only":
+        text = t("erp_only_answer", lang, scope=scope, n=n, erp_amount=totals["erp_amount"])
+    elif category == "duplicate":
+        text = t(
+            "duplicate_answer",
+            lang,
+            scope=scope,
+            n=n,
+            crm_amount=totals["crm_amount"],
+            erp_amount=totals["erp_amount"],
+        )
+    elif category.endswith("_difference") or category == "issues":
+        names = ", ".join(label_for(field_name) for field_name in intent.difference_fields)
+        if not names:
+            names = "reconciliation fields" if lang == "en" else "حقول المطابقة"
+        text = t(
+            "field_difference_answer",
+            lang,
+            scope=scope,
+            n=n,
+            names=names,
+            crm_amount=totals["crm_amount"],
+            erp_amount=totals["erp_amount"],
+            amount_variance=totals["amount_variance"],
+        )
+    else:
+        return None
+    if intent.wants_details:
+        text += t("invoice_samples", lang, invoices=_invoice_samples(views))
+    return text
 
 
 def _list_answer(views: list[LineView], intent: QueryIntent) -> str:
@@ -420,12 +514,15 @@ def _rank_answer(rows: list[list[str]], intent: QueryIntent) -> str:
     if not rows:
         return t("no_tx_for", lang, scope=scope)
     top = rows[0]
-    if intent.group_by == "channel":
-        singular, plural = t("group_channel", lang), t("group_channels", lang)
-    elif intent.group_by == "date":
-        singular, plural = t("group_date", lang), t("group_dates", lang)
-    else:
-        singular, plural = t("group_customer", lang), t("group_customers", lang)
+    labels = {
+        "channel": ("group_channel", "group_channels"),
+        "date": ("group_date", "group_dates"),
+        "customer": ("group_customer", "group_customers"),
+        "report_type": ("group_report_type", "group_report_types"),
+        "payment_source": ("group_payment_source", "group_payment_sources"),
+    }
+    singular_key, plural_key = labels.get(intent.group_by or "channel", labels["channel"])
+    singular, plural = t(singular_key, lang), t(plural_key, lang)
     if intent.metric == "amount":
         headline = t(
             "rank_amount",
@@ -485,7 +582,7 @@ def _list_table(views: list[LineView], intent: QueryIntent) -> dict:
         ]
         rows.append(row)
     return {
-        "title": "Transactions",
+        "title": _preview_title(intent, "Transactions"),
         "columns": columns,
         "rows": rows,
         "totals": _friendly_totals([view.line for view in views]),
@@ -504,20 +601,29 @@ def _compare_table(views: list[LineView], intent: QueryIntent, tolerance: Decima
             differs = _field_differs(view.crm, view.erp, field_name, tolerance) or _mentions(view.line, field_name)
             if not left and not right:
                 continue
-            if field_name not in _OFFICIAL_FIELDS and (not left or not right):
-                result = "Only in CRM" if not right else "Only in ERP"
+            if left and not right:
+                result = "Only in CRM"
+            elif right and not left:
+                result = "Only in ERP"
             else:
                 result = "Differs" if differs else "Matches"
-            rows.append([label, left or "blank", right or "blank", result])
+            rows.append([label, left or "-", right or "-", result])
         if view.line.crm_date or view.line.erp_date:
-            same_day = view.line.day_delta in (None, 0)
+            crm_date = format_business_date(view.line.crm_date)
+            erp_date = format_business_date(view.line.erp_date)
+            if crm_date and not erp_date:
+                date_result = "Only in CRM"
+            elif erp_date and not crm_date:
+                date_result = "Only in ERP"
+            else:
+                date_result = "Matches" if view.line.day_delta in (None, 0) else "Differs"
             rows.insert(
                 1,
                 [
                     "Date",
-                    format_business_date(view.line.crm_date),
-                    format_business_date(view.line.erp_date),
-                    "Matches" if same_day else "Differs",
+                    crm_date or "-",
+                    erp_date or "-",
+                    date_result,
                 ],
             )
         return {
@@ -557,7 +663,7 @@ def _compare_table(views: list[LineView], intent: QueryIntent, tolerance: Decima
     }
 
 
-def _explain_table(views: list[LineView], tolerance: Decimal) -> dict:
+def _explain_table(views: list[LineView], tolerance: Decimal, intent: QueryIntent | None = None) -> dict:
     if len(views) == 1 and views[0].crm is not None and views[0].erp is not None:
         view = views[0]
         columns = ["Field", "CRM", "ERP"]
@@ -565,7 +671,7 @@ def _explain_table(views: list[LineView], tolerance: Decimal) -> dict:
         for field_name, label, _kind in QUESTION_COMPARE_FIELDS:
             if not (_field_differs(view.crm, view.erp, field_name, tolerance) or _mentions(view.line, field_name)):
                 continue
-            rows.append([label, _side_text(view.crm, field_name) or "blank", _side_text(view.erp, field_name) or "blank"])
+            rows.append([label, _side_text(view.crm, field_name) or "-", _side_text(view.erp, field_name) or "-"])
         if not rows:
             rows.append(["Status", _status_text(view.line.status), view.line.remark or _status_text(view.line.status)])
         return {
@@ -588,7 +694,7 @@ def _explain_table(views: list[LineView], tolerance: Decimal) -> dict:
         for view in views
     ]
     return {
-        "title": "Differences",
+        "title": _preview_title(intent, "Differences") if intent else "Differences",
         "columns": columns,
         "rows": rows,
         "totals": _friendly_totals([view.line for view in views]),
@@ -596,17 +702,49 @@ def _explain_table(views: list[LineView], tolerance: Decimal) -> dict:
     }
 
 
+_RANK_HEADINGS = {
+    "date": "Date",
+    "customer": "Customer",
+    "channel": "Channel",
+    "report_type": "Report Type",
+    "payment_source": "Payment Source",
+}
+_RANK_TITLES = {
+    ("date", "amount"): "Date revenue",
+    ("date", "count"): "Transactions by date",
+    ("date", "difference_count"): "Differences by date",
+    ("customer", "amount"): "Customer revenue",
+    ("customer", "count"): "Transactions by customer",
+    ("customer", "difference_count"): "Differences by customer",
+    ("channel", "amount"): "Channel revenue",
+    ("channel", "count"): "Channels",
+    ("channel", "difference_count"): "Differences by channel",
+    ("report_type", "amount"): "Report type revenue",
+    ("report_type", "count"): "Transactions by report type",
+    ("report_type", "difference_count"): "Differences by report type",
+    ("payment_source", "amount"): "Payment source revenue",
+    ("payment_source", "count"): "Transactions by payment source",
+    ("payment_source", "difference_count"): "Differences by payment source",
+}
+
+
+def _rank_key(view: LineView, group: str) -> str:
+    if group == "date":
+        return format_business_date(view.line.group_date)
+    if group == "customer":
+        return _shown(view, "customer") or "Unspecified"
+    if group == "report_type":
+        return view.line.description or _shown(view, "report_type") or "Unspecified"
+    if group == "payment_source":
+        return _shown(view, "payment_source") or "Unspecified"
+    return view.line.channel or "Unspecified"
+
+
 def _rank_table(views: list[LineView], intent: QueryIntent) -> tuple[dict, list[list[str]]]:
-    group = intent.group_by or "channel"
+    group = intent.group_by if intent.group_by in _RANK_HEADINGS else "channel"
     buckets: dict[str, dict] = {}
     for view in views:
-        if group == "date":
-            key_date = view.line.group_date
-            key = format_business_date(key_date)
-        elif group == "customer":
-            key = _shown(view, "customer") or "Unspecified"
-        else:
-            key = view.line.channel or "Unspecified"
+        key = _rank_key(view, group)
         bucket = buckets.setdefault(
             key,
             {"crm_count": 0, "erp_count": 0, "crm_amount": Decimal("0.00"), "erp_amount": Decimal("0.00"), "differences": 0},
@@ -628,7 +766,7 @@ def _rank_table(views: list[LineView], intent: QueryIntent) -> tuple[dict, list[
         return Decimal(data["crm_count"] + data["erp_count"])
 
     ordered = sorted(buckets.items(), key=sort_value, reverse=True)
-    heading = {"date": "Date", "customer": "Customer"}.get(group, "Channel")
+    heading = _RANK_HEADINGS[group]
     columns = [heading, "CRM transactions", "ERP transactions", "CRM amount", "ERP amount", "Differences"]
     rows = [
         [
@@ -642,7 +780,7 @@ def _rank_table(views: list[LineView], intent: QueryIntent) -> tuple[dict, list[
         for name, data in ordered
         if data["crm_count"] or data["erp_count"] or data["differences"]
     ]
-    title = {"date": "Transactions by date", "customer": "Transactions by customer"}.get(group, "Channels")
+    title = _RANK_TITLES.get((group, metric), _RANK_TITLES.get((group, "count"), "Channels"))
     preview = {
         "title": title,
         "columns": columns,
@@ -656,6 +794,9 @@ def _rank_table(views: list[LineView], intent: QueryIntent) -> tuple[dict, list[
 def _answer_for(operation: str, views: list[LineView], intent: QueryIntent, tolerance: Decimal, rank_rows: list[list[str]]) -> str:
     if operation == "rank":
         return _rank_answer(rank_rows, intent)
+    category_answer = _category_answer(views, intent)
+    if category_answer and not (len(views) == 1 and intent.invoices):
+        return category_answer
     if operation == "compare":
         return _compare_answer(views, intent, tolerance)
     if operation == "explain":
@@ -665,17 +806,42 @@ def _answer_for(operation: str, views: list[LineView], intent: QueryIntent, tole
 
 def _preview_for(operation: str, views: list[LineView], intent: QueryIntent, tolerance: Decimal) -> tuple[dict, list[list[str]]]:
     if operation == "rank":
-        return _rank_table(views, intent)
+        preview, rows = _rank_table(views, intent)
+        return _with_preview_meta(preview, intent), rows
+    if len(views) == 1 and intent.invoices and operation in {"compare", "explain"}:
+        preview = _compare_table(views, intent, tolerance) if operation == "compare" else _explain_table(views, tolerance, intent)
+        return _with_preview_meta(preview, intent), []
+    if intent.wants_details or intent.category:
+        return _with_preview_meta(_list_table(views, intent), intent), []
     if operation == "compare":
-        return _compare_table(views, intent, tolerance), []
+        return _with_preview_meta(_compare_table(views, intent, tolerance), intent), []
     if operation == "explain":
-        return _explain_table(views, tolerance), []
-    return _list_table(views, intent), []
+        return _with_preview_meta(_explain_table(views, tolerance, intent), intent), []
+    return _with_preview_meta(_list_table(views, intent), intent), []
+
+
+def _with_preview_meta(preview: dict, intent: QueryIntent) -> dict:
+    preview["focus"] = intent.category or None
+    preview["show_details"] = bool(intent.wants_details)
+    return preview
 
 
 def _persist(reports, store, config, lines: list[Contribution], *, intent: QueryIntent, answer: str, preview: dict, source_name: str, generated_at: datetime, crm_count: int, erp_count: int) -> str:
     summary = build_summary(lines)
-    label = date_label(intent.date_from, intent.date_to) if intent.date_from and intent.date_to else "Selected transactions"
+    if intent.date_from and intent.date_to:
+        label = date_label(intent.date_from, intent.date_to)
+    elif lines:
+        dates = [line.group_date for line in lines]
+        label = date_label(min(dates), max(dates))
+    else:
+        label = "Selected transactions"
+    ranking = None
+    if intent.operation == "rank" and preview.get("columns") and preview.get("rows"):
+        ranking = {
+            "title": preview.get("title") or "Ranking",
+            "columns": list(preview["columns"]),
+            "rows": [list(row) for row in preview["rows"]],
+        }
     content = build_workbook(
         summary,
         lines,
@@ -688,6 +854,7 @@ def _persist(reports, store, config, lines: list[Contribution], *, intent: Query
             ("ERP rows loaded", str(erp_count)),
             ("Result rows", str(len(lines))),
         ],
+        ranking=ranking,
     )
     single_date = intent.date_from if intent.date_from and intent.date_from == intent.date_to else None
     stored = reports.save(
@@ -727,8 +894,11 @@ def _persist(reports, store, config, lines: list[Contribution], *, intent: Query
 
 def execute_query(reader, store, reports, config, *, intent: QueryIntent, today: date, generated_at: datetime) -> dict:
     """Load, match, and shape a reply for one planned question."""
-    assert intent.date_from is not None and intent.date_to is not None
-    crm, erp, source_name = load_records(reader, store, config, intent.date_from, intent.date_to, today)
+    dated = intent.date_from is not None and intent.date_to is not None
+    if dated:
+        crm, erp, source_name = load_records(reader, store, config, intent.date_from, intent.date_to, today)
+    else:
+        crm, erp, source_name = load_available_records(reader, store, config, today)
     business_failure = intent.status == "unsuccessful" and any(_failed_business_status(record) for record in [*crm, *erp])
     if business_failure:
         failed = {record.invoice_number for record in [*crm, *erp] if _failed_business_status(record)}
@@ -743,11 +913,25 @@ def execute_query(reader, store, reports, config, *, intent: QueryIntent, today:
             "report_id": None,
             "invoice_numbers": [],
         }
+    start = intent.date_from
+    end = intent.date_to
+    if start is None or end is None:
+        dates = [record.business_date for record in [*crm, *erp] if record.business_date is not None]
+        if not dates:
+            return {
+                "answer": _empty_answer(intent, False),
+                "preview": None,
+                "source": source_name,
+                "report_id": None,
+                "invoice_numbers": [],
+            }
+        start = min(dates)
+        end = max(dates)
     lines = reconcile_range(
         crm,
         erp,
-        intent.date_from,
-        intent.date_to,
+        start,
+        end,
         past_days=config.cross_date_past_days,
         future_days=config.cross_date_future_days,
         tolerance=config.tolerance,

@@ -67,6 +67,9 @@ class TransactionStore(Protocol):
     def query(self, source: str, start: date, end: date) -> list[SourceRecord]:
         """Return records for one source inside the inclusive date range."""
 
+    def query_all(self, source: str) -> list[SourceRecord]:
+        """Return every stored record for one source."""
+
     def delete_before(self, cutoff: date) -> int:
         """Delete transactions whose business date is strictly older than cutoff."""
 
@@ -161,6 +164,14 @@ class InMemoryTransactionStore:
                 if start <= business_date <= end:
                     found.append(document_to_record(document))
             return found
+
+    def query_all(self, source: str) -> list[SourceRecord]:
+        with self._guard:
+            return [
+                document_to_record(document)
+                for document in self._documents.values()
+                if document.get("source") == source
+            ]
 
     def delete_before(self, cutoff: date) -> int:
         with self._guard:
@@ -329,6 +340,14 @@ class CosmosTransactionStore:
                 {"name": "@start", "value": start.isoformat()},
                 {"name": "@end", "value": end.isoformat()},
             ],
+            enable_cross_partition_query=True,
+        )
+        return [document_to_record(item) for item in items]
+
+    def query_all(self, source: str) -> list[SourceRecord]:
+        items = self.transactions.query_items(
+            query="SELECT * FROM c WHERE c.source = @source",
+            parameters=[{"name": "@source", "value": source}],
             enable_cross_partition_query=True,
         )
         return [document_to_record(item) for item in items]

@@ -124,10 +124,15 @@ class BlobReportStorage:
         else:
             service = BlobServiceClient.from_connection_string(config.azure_storage_connection_string)
         self.container = service.get_container_client(config.resolved_reports_container)
+        self._memory = MemoryReportStorage(self.prefix)
         try:
             self.container.create_container()
-        except Exception:
-            logger.info("Using existing reports container '%s'", config.resolved_reports_container)
+        except Exception as exc:
+            code = getattr(exc, "error_code", None)
+            if code == "ContainerAlreadyExists" or "ContainerAlreadyExists" in str(exc):
+                logger.info("Using existing reports container '%s'", config.resolved_reports_container)
+            else:
+                logger.exception("Could not create reports container '%s'", config.resolved_reports_container)
 
     def save(
         self,
@@ -160,22 +165,38 @@ class BlobReportStorage:
             "scheduled": scheduled,
         }
         encoded = json.dumps(meta).encode("utf-8")
-        self._upload(xlsx_path, content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        self._upload(json_path, encoded, "application/json")
-        if scheduled:
-            self._upload(f"{self.prefix}/latest/reconciliation-summary.xlsx", content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-            self._upload(f"{self.prefix}/latest/reconciliation-summary.json", encoded, "application/json")
+        try:
+            self._upload(xlsx_path, content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            self._upload(json_path, encoded, "application/json")
+            if scheduled:
+                self._upload(f"{self.prefix}/latest/reconciliation-summary.xlsx", content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self._upload(f"{self.prefix}/latest/reconciliation-summary.json", encoded, "application/json")
+        except Exception:
+            logger.exception("Blob upload failed for '%s'; keeping this workbook in memory", xlsx_path)
+            return self._memory.save(
+                content,
+                report_date=report_date,
+                generated_at=generated_at,
+                answer=answer,
+                source=source,
+                preview=preview,
+                scheduled=scheduled,
+            )
         return _from_payload(meta)
 
     def latest_for_date(self, report_date: date) -> StoredReport | None:
         prefix = f"{self.prefix}/history/{report_date:%Y/%m/%d}/"
-        names = [
-            blob.name
-            for blob in self.container.list_blobs(name_starts_with=prefix)
-            if str(blob.name).endswith(".json")
-        ]
+        try:
+            names = [
+                blob.name
+                for blob in self.container.list_blobs(name_starts_with=prefix)
+                if str(blob.name).endswith(".json")
+            ]
+        except Exception:
+            logger.exception("Could not list stored reports for %s", report_date.isoformat())
+            return self._memory.latest_for_date(report_date)
         if not names:
-            return None
+            return self._memory.latest_for_date(report_date)
         payload = json.loads(self.container.download_blob(max(names)).readall().decode("utf-8"))
         return _from_payload(payload)
 
@@ -183,8 +204,9 @@ class BlobReportStorage:
         path = decode_report_id(report_id)
         try:
             content = self.container.download_blob(path).readall()
-        except Exception as exc:
-            raise StorageError("That report is no longer available.") from exc
+        except Exception:
+            logger.info("Blob download missed '%s'; checking the in-memory copy", path)
+            return self._memory.get_xlsx(report_id)
         return content, path.rsplit("/", 1)[-1]
 
     def _upload(self, path: str, content: bytes, content_type: str) -> None:

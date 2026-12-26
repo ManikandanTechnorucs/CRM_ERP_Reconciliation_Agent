@@ -18,7 +18,7 @@ operations:
 - report: a reconciliation report for a date or range, with no extra field filter
 - list: show the matching transactions
 - compare: put CRM and ERP values side by side for an invoice, a customer, or a period
-- rank: highest, most, or a channel/date/customer comparison
+- rank: highest, most, top-performing, revenue, or a channel/date/customer/report type/payment source comparison
 - explain: differences, mismatches, missing records, duplicates, or unsuccessful transactions
 - export: the user wants the current results as Excel
 - clarification
@@ -38,7 +38,7 @@ JSON keys:
   "filters": [{"field": "canonical_field", "operator": "equals|contains|gt|gte|lt|lte", "value": "text"}],
   "status": "missing_in_erp|missing_in_crm|duplicate|field_mismatch|cross_date_match|unsuccessful|issues|null",
   "difference_fields": ["total_price"],
-  "group_by": "channel|date|customer|null",
+  "group_by": "channel|date|customer|report_type|payment_source|null",
   "metric": "count|amount|difference_count|null",
   "use_context": true,
   "inherit_invoices": false,
@@ -57,7 +57,17 @@ Today, yesterday, day before yesterday, last 7 days, this week, last week, this 
 Weeks run Monday through Sunday. Quarters are calendar quarters.
 A bare value such as "Dubai Now" is a subject filter. If the user names the field, use only that field.
 "Differences" without a named field uses status "issues". Amount, VAT, unit price, or payment-method differences list those fields in difference_fields.
-Rank "which channel" or "which date" with group_by and metric. Do not turn a ranking or a filtered question into a report.
+Amount variance, amount difference, amount mismatch, and CRM vs ERP amount mismatch use difference_fields ["amount"]. Keep only paired invoices whose CRM and ERP amounts differ. Do not include CRM-only or ERP-only rows in an amount-variance question.
+CRM-only, only in CRM, missing in ERP, and in CRM but not ERP use status "missing_in_erp".
+ERP-only, only in ERP, missing in CRM, and in ERP but not CRM use status "missing_in_crm".
+Channel, customer, payment method, report type, and payment source differences list those fields in difference_fields: channel, customer, method_of_payment, report_type, payment_source.
+A category or filtered question is never a report, even if the user says report.
+Detail language such as analyse the transaction details, show the invoices, list the transactions, or give me the records still uses the same filtered category.
+Rank "which channel", "which date", "which report type", or "which payment source" with group_by and metric.
+Highest revenue, transaction revenue, and revenue by report type, channel, customer, or payment source use metric "amount".
+Highest transaction count or number of transactions uses metric "count".
+"Revenue by channel" or "Revenue by payment source" is a grouped ranking, not a full transaction list.
+Do not turn a ranking or a filtered question into a report.
 The user payload includes "language" as "en" or "ar". Write clarification_question and any other user-facing text in that language.
 Arabic month names and day-first numeric dates are allowed. Keep JSON keys and enum values in English.
 """

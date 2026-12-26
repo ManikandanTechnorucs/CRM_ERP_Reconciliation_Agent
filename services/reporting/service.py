@@ -108,7 +108,59 @@ def display_remark(remark: str) -> str:
     return remark
 
 
-def summary_preview(summary: SummaryReport) -> dict:
+_AMOUNT_LABELS = frozenset({"Unit Price", "Total Price", "Amount", "VAT"})
+_PAYMENT_METHOD_LABELS = frozenset({"Method of Payment", "Payment method", "Payment Method"})
+
+
+def _difference_labels(differences: tuple[str, ...]) -> set[str]:
+    return {item.split(" differs", 1)[0].strip() for item in differences if " differs" in item}
+
+
+def issue_totals(lines: list[Contribution]) -> dict[str, str]:
+    """Status and field-difference counts for the on-screen period summary."""
+    channel = amount = customer = report_type = payment_method = other = 0
+    for line in lines:
+        labels = _difference_labels(line.differences)
+        if not labels:
+            continue
+        known = False
+        if "Channel" in labels:
+            channel += 1
+            known = True
+        if labels & _AMOUNT_LABELS:
+            amount += 1
+            known = True
+        if "Customer" in labels:
+            customer += 1
+            known = True
+        if "Report Type" in labels:
+            report_type += 1
+            known = True
+        if labels & _PAYMENT_METHOD_LABELS:
+            payment_method += 1
+            known = True
+        leftover = labels - {"Channel", "Customer", "Report Type"} - _AMOUNT_LABELS - _PAYMENT_METHOD_LABELS
+        if leftover or not known:
+            other += 1
+    mismatch_invoices = {line.invoice_number for line in lines if line.status == "field_mismatch"}
+    return {
+        "matched": format_count(sum(1 for line in lines if line.status == "same_day_match")),
+        "crm_only": format_count(sum(line.crm_count for line in lines if line.status == "missing_in_erp")),
+        "erp_only": format_count(sum(line.erp_count for line in lines if line.status == "missing_in_crm")),
+        "mismatched": format_count(sum(1 for line in lines if line.status == "field_mismatch")),
+        "mismatch_invoices": format_count(len(mismatch_invoices)),
+        "cross_date": format_count(sum(1 for line in lines if line.status == "cross_date_match")),
+        "duplicate": format_count(sum(1 for line in lines if line.status == "duplicate")),
+        "channel_differs": format_count(channel),
+        "amount_differs": format_count(amount),
+        "customer_differs": format_count(customer),
+        "report_type_differs": format_count(report_type),
+        "payment_method_differs": format_count(payment_method),
+        "other_differs": format_count(other),
+    }
+
+
+def summary_preview(summary: SummaryReport, lines: list[Contribution] | None = None) -> dict:
     rows = []
     for line in summary.lines:
         row = line.as_row()
@@ -123,6 +175,8 @@ def summary_preview(summary: SummaryReport) -> dict:
         "enquiry_variance": format_count(grand.enquiry_variance) if grand else "0",
         "amount_variance": format_money(grand.amount_variance) if grand else "0.00",
     }
+    if lines is not None:
+        totals.update(issue_totals(lines))
     return {
         "title": summary.title,
         "columns": list(SUMMARY_HEADERS),
@@ -241,7 +295,7 @@ def render_report(
     summary = build_summary(lines)
     label = date_label(start, end)
     answer = narrate(lines, label, source_name, language=lang)
-    preview = summary_preview(summary) if preview_mode == "summary" else line_preview(lines, title)
+    preview = summary_preview(summary, lines) if preview_mode == "summary" else line_preview(lines, title)
     subtitle = workbook_subtitle(
         source=source_name,
         timezone_name=config.business_timezone,
