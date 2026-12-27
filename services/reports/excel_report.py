@@ -21,6 +21,8 @@ SUMMARY_HEADER_FILL = PatternFill("solid", fgColor="BDD7EE")
 SUMMARY_HEADER_FONT = Font(color="1F4E79", bold=True, name="Calibri", size=11)
 TITLE_FONT = Font(color="0F2744", bold=True, name="Calibri", size=16)
 ZEBRA_FILL = PatternFill("solid", fgColor="F7F9FB")
+CRM_ERP_FILL = PatternFill("solid", fgColor="E2EFDA")
+VARIANCE_FILL = PatternFill("solid", fgColor="E6B0AA")
 CHANNEL_FONT = Font(name="Calibri", size=11, bold=True, color="2E75B6")
 BOLD_FONT = Font(name="Calibri", size=11, bold=True, color="1F4E79")
 DETAIL_FONT = Font(name="Calibri", size=11, color="1F4E79")
@@ -94,8 +96,41 @@ def _variance_amount(value: float) -> float | str:
     return "-" if value == 0 else value
 
 
+def _write_summary_row(
+    worksheet: Worksheet,
+    row_index: int,
+    values: list[object],
+    *,
+    font: Font,
+    outline_level: int = 0,
+    hidden: bool = False,
+) -> None:
+    for column, value in enumerate(values, start=1):
+        cell = worksheet.cell(row_index, column, value)
+        cell.border = THIN
+        cell.font = font
+        cell.alignment = Alignment(vertical="center", wrap_text=(column == 10))
+        if isinstance(value, float):
+            cell.number_format = MONEY_FORMAT
+        elif isinstance(value, int) and column in {4, 6, 8}:
+            cell.number_format = COUNT_FORMAT
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value != 0:
+            if column in {4, 5, 6, 7}:
+                cell.fill = CRM_ERP_FILL
+            elif column in {8, 9}:
+                cell.fill = VARIANCE_FILL
+    dim = worksheet.row_dimensions[row_index]
+    dim.height = 18
+    if outline_level:
+        dim.outlineLevel = outline_level
+    if hidden:
+        dim.hidden = True
+
+
 def _write_summary(worksheet: Worksheet, summary: SummaryReport, subtitle: str) -> None:
     worksheet.sheet_properties.tabColor = "0F2744"
+    worksheet.sheet_properties.outlinePr.summaryBelow = False
+    worksheet.sheet_view.showOutlineSymbols = True
     worksheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(SUMMARY_HEADERS))
     title_cell = worksheet.cell(1, 1, TITLE)
     title_cell.font = TITLE_FONT
@@ -103,8 +138,9 @@ def _write_summary(worksheet: Worksheet, summary: SummaryReport, subtitle: str) 
     worksheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=len(SUMMARY_HEADERS))
     worksheet.cell(2, 1, subtitle).font = Font(name="Calibri", size=10, color="526072")
     _write_summary_header(worksheet)
-    for offset, line in enumerate(summary.lines):
-        row_index = 5 + offset
+
+    row_index = 5
+    for line in summary.lines:
         values: list[object] = [
             line.date_label,
             line.description,
@@ -117,22 +153,15 @@ def _write_summary(worksheet: Worksheet, summary: SummaryReport, subtitle: str) 
             _variance_amount(float(line.amount_variance)),
             line.remark,
         ]
-        for column, value in enumerate(values, start=1):
-            cell = worksheet.cell(row_index, column, value)
-            cell.border = THIN
-            if line.kind == "channel" and column == 2:
-                cell.font = CHANNEL_FONT
-            elif line.kind == "detail":
-                cell.font = DETAIL_FONT
-            else:
-                cell.font = BOLD_FONT
-            cell.alignment = Alignment(vertical="center", wrap_text=(column == 10))
-            if isinstance(value, float):
-                cell.number_format = MONEY_FORMAT
-            elif isinstance(value, int) and column in {4, 6, 8}:
-                cell.number_format = COUNT_FORMAT
-        worksheet.row_dimensions[row_index].height = 18
-    last_row = max(4, 4 + len(summary.lines))
+        if line.kind == "detail":
+            _write_summary_row(worksheet, row_index, values, font=DETAIL_FONT, outline_level=1, hidden=True)
+        else:
+            _write_summary_row(worksheet, row_index, values, font=BOLD_FONT)
+            if line.kind == "channel":
+                worksheet.cell(row_index, 2).font = CHANNEL_FONT
+        row_index += 1
+
+    last_row = max(4, row_index - 1)
     worksheet.auto_filter.ref = f"A4:{get_column_letter(len(SUMMARY_HEADERS))}{last_row}"
     _fit_columns(worksheet, [16, 32, 22, 18, 16, 18, 16, 24, 22, 42])
     worksheet.page_setup.orientation = "landscape"
@@ -207,7 +236,14 @@ def build_workbook(
     else:
         summary_sheet = workbook.active
         summary_sheet.title = "Summary"
-    _write_summary(summary_sheet, summary, subtitle)
+    info_map = dict(run_info)
+    loaded_parts = [
+        f"{label}: {info_map[label]}"
+        for label in ("CRM rows loaded", "ERP rows loaded")
+        if label in info_map and str(info_map[label]).strip()
+    ]
+    summary_subtitle = " | ".join([subtitle, *loaded_parts]) if loaded_parts else subtitle
+    _write_summary(summary_sheet, summary, summary_subtitle)
 
     exception_headers = [
         "Invoice",
@@ -276,8 +312,8 @@ def build_workbook(
 
 def workbook_subtitle(*, source: str, timezone_name: str, generated_at: datetime, date_label: str) -> str:
     generated = generated_at.strftime("%d/%m/%Y %H:%M")
-    del source
-    return f"{date_label} | Timezone: {timezone_name} | Generated: {generated}"
+    del source, timezone_name
+    return f"{date_label} | Generated: {generated}"
 
 
 def contribution_amount_note(line: Contribution) -> str:
