@@ -65,7 +65,7 @@ def test_yesterday_report_preview_download_and_cache():
     content, name = context.reports.get_xlsx(first.report_id)
     assert name.endswith(".xlsx")
     workbook = load_workbook(BytesIO(content))
-    assert workbook.sheetnames == ["Summary", "Exceptions", "Cross-Date", "Duplicates", "Run Info"]
+    assert workbook.sheetnames == ["Summary", "Variance"]
     sheet = workbook["Summary"]
     assert sheet["A3"].value == "Date"
     assert sheet["D3"].value == "CRM"
@@ -220,7 +220,7 @@ def test_category_questions_filter_preview_and_answers():
     assert exported.download_url
     content, _name = context.reports.get_xlsx(variance.report_id)
     workbook = load_workbook(BytesIO(content))
-    exceptions = workbook["Exceptions"]
+    exceptions = workbook["Variance"]
     invoices = [str(cell.value or "") for cell in exceptions["A"]]
     assert any("1003" in value for value in invoices)
     assert not any("1002" in value for value in invoices)
@@ -284,7 +284,7 @@ def test_ranking_and_revenue_answers_and_excel():
     assert ranking_sheet["A3"].value == report_revenue.preview["rows"][0][0]
     assert ranking_sheet["D3"].value == report_revenue.preview["rows"][0][3]
     assert "Summary" in workbook.sheetnames
-    assert "Exceptions" in workbook.sheetnames
+    assert "Variance" in workbook.sheetnames
 
     channel_revenue = context.orchestrator.handle("rank-channel-amount", "Highest revenue by channel yesterday")
     assert channel_revenue.preview is not None
@@ -335,7 +335,7 @@ def test_ranking_and_revenue_answers_and_excel():
     assert report.preview is not None
     assert report.preview["columns"][0] == "Date"
     report_book = load_workbook(BytesIO(context.reports.get_xlsx(report.report_id)[0]))
-    assert report_book.sheetnames == ["Summary", "Exceptions", "Cross-Date", "Duplicates", "Run Info"]
+    assert report_book.sheetnames == ["Summary", "Variance"]
 
 
 def test_undated_invoice_and_field_searches_skip_the_default_range():
@@ -367,7 +367,7 @@ def test_undated_invoice_and_field_searches_skip_the_default_range():
     assert report.preview is not None
     assert report.preview["columns"][0] == "Date"
     report_book = load_workbook(BytesIO(context.reports.get_xlsx(report.report_id)[0]))
-    assert report_book.sheetnames == ["Summary", "Exceptions", "Cross-Date", "Duplicates", "Run Info"]
+    assert report_book.sheetnames == ["Summary", "Variance"]
 
     variance = context.orchestrator.handle("dated-var-keep", "What are the amount variances for yesterday?")
     assert variance.preview is not None

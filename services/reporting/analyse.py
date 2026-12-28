@@ -848,6 +848,7 @@ def _persist(reports, store, config, lines: list[Contribution], *, intent: Query
         subtitle=workbook_subtitle(source=source_name, timezone_name=config.business_timezone, generated_at=generated_at, date_label=label),
         run_info=[
             ("Report dates", label),
+            ("Data source", source_name),
             ("Business timezone", config.business_timezone),
             ("Question", intent.operation),
             ("CRM rows loaded", str(crm_count)),
