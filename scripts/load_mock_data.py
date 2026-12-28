@@ -109,6 +109,19 @@ def shift_sources(
     return offset, shifted_crm, shifted_erp
 
 
+def prepare_sources(
+    crm_rows: list[dict[str, object]],
+    erp_rows: list[dict[str, object]],
+    today: date,
+    *,
+    keep_dates: bool = False,
+) -> tuple[timedelta, list[dict[str, object]], list[dict[str, object]]]:
+    """Shift dates onto business today, or keep the workbook dates unchanged."""
+    if keep_dates:
+        return timedelta(0), [dict(row) for row in crm_rows], [dict(row) for row in erp_rows]
+    return shift_sources(crm_rows, erp_rows, today)
+
+
 def group_by_business_day(source: str, rows: list[dict[str, object]]) -> tuple[dict[date, list[dict[str, object]]], int]:
     key = CRM_DATE if source == "crm" else ERP_INVOICE_DATE
     grouped: dict[date, list[dict[str, object]]] = {}
@@ -442,7 +455,13 @@ def sync_cached_window(settings, today: date) -> None:
         raise SystemExit(1)
 
 
-def load_workbook(workbook_path: Path | None, *, today: date | None = None, sync_only: bool = False) -> None:
+def load_workbook(
+    workbook_path: Path | None,
+    *,
+    today: date | None = None,
+    sync_only: bool = False,
+    keep_dates: bool = False,
+) -> None:
     from config import Config
     from services.logging_config import configure_logging
 
@@ -458,15 +477,24 @@ def load_workbook(workbook_path: Path | None, *, today: date | None = None, sync
         raise SystemExit("Pass the workbook path, or use --sync-only.")
     crm_headers, crm_rows = read_sheet(workbook_path, CRM_SHEET)
     erp_headers, erp_rows = read_sheet(workbook_path, ERP_SHEET)
-    offset, shifted_crm, shifted_erp = shift_sources(crm_rows, erp_rows, anchor)
+    offset, shifted_crm, shifted_erp = prepare_sources(
+        crm_rows, erp_rows, anchor, keep_dates=keep_dates
+    )
     latest = latest_business_day(crm_rows, erp_rows)
     crm_days, crm_skipped = group_by_business_day("crm", shifted_crm)
     erp_days, erp_skipped = group_by_business_day("erp", shifted_erp)
-    print(
-        f"Offset: {offset.days} days ({latest.isoformat()} -> {anchor.isoformat()}). "
-        f"CRM rows {len(shifted_crm)} across {len(crm_days)} days, "
-        f"ERP rows {len(shifted_erp)} across {len(erp_days)} days."
-    )
+    if keep_dates:
+        print(
+            f"Dates kept as in the workbook (latest {latest.isoformat()}). "
+            f"CRM rows {len(shifted_crm)} across {len(crm_days)} days, "
+            f"ERP rows {len(shifted_erp)} across {len(erp_days)} days."
+        )
+    else:
+        print(
+            f"Offset: {offset.days} days ({latest.isoformat()} -> {anchor.isoformat()}). "
+            f"CRM rows {len(shifted_crm)} across {len(crm_days)} days, "
+            f"ERP rows {len(shifted_erp)} across {len(erp_days)} days."
+        )
     if crm_skipped or erp_skipped:
         print(f"Skipped rows with no business date: CRM {crm_skipped}, ERP {erp_skipped}.")
 
@@ -511,6 +539,11 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Skip the workbook upload and sync the daily files already in the Data Lake.",
     )
+    parser.add_argument(
+        "--keep-dates",
+        action="store_true",
+        help="Write the workbook business dates unchanged instead of shifting the latest day onto today.",
+    )
     args = parser.parse_args(argv)
     if args.sync_only:
         load_workbook(None, sync_only=True)
@@ -518,7 +551,7 @@ def main(argv: list[str] | None = None) -> None:
     workbook_path = Path(args.workbook)
     if not workbook_path.is_file():
         raise SystemExit(f"Workbook not found: {workbook_path}")
-    load_workbook(workbook_path)
+    load_workbook(workbook_path, keep_dates=args.keep_dates)
 
 
 if __name__ == "__main__":
