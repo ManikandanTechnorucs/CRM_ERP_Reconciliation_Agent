@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   fetchHealth,
   fetchSuggestions,
+  prepareYesterdayReport,
   sendMessage,
+  startDownload,
   type ChatMessage,
   type Preview as PreviewData,
   type Suggestion,
@@ -44,34 +46,88 @@ function AssistantAvatar() {
   );
 }
 
-function SuggestionIcon({ id }: { id: string }) {
-  const common = "h-5 w-5 text-ink";
-  if (id === "yesterday") {
-    return (
-      <svg className={common} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M8 7h8M8 11h8M8 15h5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        <rect x="4.5" y="3.5" width="15" height="17" rx="2.5" stroke="currentColor" strokeWidth="1.8" />
-      </svg>
-    );
-  }
-  if (id === "custom-date") {
-    return (
-      <svg className={common} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <rect x="3.5" y="5" width="17" height="15" rx="2.5" stroke="currentColor" strokeWidth="1.8" />
-        <path d="M8 3.5V7M16 3.5V7M3.5 10h17" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      </svg>
-    );
-  }
+function ActionTile({
+  item,
+  disabled,
+  busyLabel,
+  onSelect,
+}: {
+  item: Suggestion;
+  disabled: boolean;
+  busyLabel?: string;
+  onSelect: () => void;
+}) {
+  const download = item.action === "download";
   return (
-    <svg className={common} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M8 8H6.5A2.5 2.5 0 0 0 4 10.5v3A2.5 2.5 0 0 0 6.5 16H8M16 8h1.5A2.5 2.5 0 0 1 20 10.5v3A2.5 2.5 0 0 1 17.5 16H16"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-      <path d="M9 12h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
+    <button
+      type="button"
+      onClick={onSelect}
+      disabled={disabled}
+      aria-busy={Boolean(busyLabel)}
+      className="flex min-h-[76px] items-center gap-3 rounded-2xl border border-line bg-paper px-4 py-3 text-start text-ink transition enabled:hover:border-spark focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-spark disabled:cursor-wait disabled:opacity-70"
+    >
+      <span className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] bg-sun">
+        <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d={download ? "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14" : "M5 4h10l4 4v12H5zM8.5 9h4M8.5 12.5h7M8.5 16h7"}
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold leading-[1.2]">{item.label}</span>
+        {(busyLabel || item.description) && (
+          <span className="mt-1 block text-xs leading-4 text-ink/65">{busyLabel || item.description}</span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function Composer({
+  draft,
+  busy,
+  lang,
+  onChange,
+  onSubmit,
+}: {
+  draft: string;
+  busy: boolean;
+  lang: Lang;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+}) {
+  const strings = t(lang);
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+    >
+      <div className="mx-auto flex w-full max-w-4xl items-center gap-2 rounded-2xl border border-line bg-paper px-4 py-2.5 shadow-sm focus-within:border-ink">
+        <input
+          value={draft}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={strings.placeholder}
+          className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-ink outline-none placeholder:text-ink/55"
+          aria-label={strings.ariaQuestion}
+        />
+        <button
+          type="submit"
+          disabled={busy || !draft.trim()}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-black text-[#F5C400] transition hover:bg-[#1A1A1A] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+          aria-label={strings.send}
+        >
+          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -85,6 +141,8 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [healthLabel, setHealthLabel] = useState(() => t(loadLang()).checking);
   const [error, setError] = useState("");
+  const [downloading, setDownloading] = useState(false);
+  const [downloadNote, setDownloadNote] = useState("");
   const threadRef = useRef<HTMLDivElement>(null);
   const strings = t(lang);
 
@@ -96,6 +154,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     setError("");
+    setDownloadNote("");
     fetchSuggestions(lang)
       .then((items) => {
         if (!cancelled) setSuggestions(items);
@@ -135,7 +194,26 @@ export default function App() {
     setMessages([]);
     setDraft("");
     setError("");
+    setDownloadNote("");
     setBusy(false);
+  }
+
+  async function downloadYesterday() {
+    if (downloading) return;
+    setDownloadNote("");
+    setDownloading(true);
+    try {
+      const report = await prepareYesterdayReport(lang);
+      if (report.download_url) {
+        startDownload(report.download_url);
+      } else {
+        setDownloadNote(report.message || strings.downloadFailed);
+      }
+    } catch {
+      setDownloadNote(strings.downloadFailed);
+    } finally {
+      setDownloading(false);
+    }
   }
 
   async function ask(text: string) {
@@ -233,24 +311,26 @@ export default function App() {
 
       <main ref={threadRef} className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 overflow-y-auto px-4 py-6">
         {showWelcome && (
-          <section className="mx-auto my-auto w-full max-w-2xl pb-8 text-center">
-            <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">{strings.welcomeTitle}</h2>
-            <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-ink/70">{strings.welcomeBody}</p>
-            <div className="mt-8 grid gap-3 text-start sm:grid-cols-2 md:grid-cols-3">
-              {suggestions.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => ask(item.query)}
-                  className="flex items-center gap-3 rounded-2xl border border-line bg-paper px-4 py-4 text-start transition hover:border-ink"
-                >
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sun">
-                    <SuggestionIcon id={item.id} />
-                  </span>
-                  <span className="text-sm font-medium leading-5">{item.label}</span>
-                </button>
-              ))}
+          <section className="relative mx-auto mt-[6vh] w-full max-w-[540px]">
+            <h2 className="text-center text-2xl font-bold leading-tight tracking-tight sm:text-[2rem]">{strings.welcomeTitle}</h2>
+            <p className="mb-5 mt-2 text-center text-sm leading-6 text-ink/70">{strings.welcomeBody}</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {suggestions.map((item) => {
+                const preparing = item.action === "download" && downloading;
+                return (
+                  <ActionTile
+                    key={item.id}
+                    item={item}
+                    disabled={preparing}
+                    busyLabel={preparing ? strings.preparingExcel : undefined}
+                    onSelect={() => void (item.action === "download" ? downloadYesterday() : ask(item.query))}
+                  />
+                );
+              })}
             </div>
+            <p role="status" className={downloadNote ? "mt-3 text-center text-sm leading-6 text-ink" : "sr-only"}>
+              {downloadNote}
+            </p>
           </section>
         )}
 
@@ -305,33 +385,9 @@ export default function App() {
         {error && <p className="text-sm text-red-700">{error}</p>}
       </main>
 
-      <form
-        className="px-4 pb-3 pt-1"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void ask(draft);
-        }}
-      >
-        <div className="mx-auto flex w-full max-w-4xl items-end gap-2 rounded-2xl border border-line bg-paper px-4 py-2.5 shadow-sm focus-within:border-ink">
-          <input
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder={strings.placeholder}
-            className="min-w-0 flex-1 bg-transparent py-1.5 text-sm text-ink outline-none placeholder:text-ink/40"
-            aria-label={strings.ariaQuestion}
-          />
-          <button
-            type="submit"
-            disabled={busy || !draft.trim()}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-black text-[#F5C400] transition hover:bg-[#1A1A1A] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
-            aria-label={strings.send}
-          >
-            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M12 19V5M5 12l7-7 7 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-        </div>
-      </form>
+      <div className="px-4 pb-3 pt-1">
+        <Composer draft={draft} busy={busy} lang={lang} onChange={setDraft} onSubmit={() => void ask(draft)} />
+      </div>
 
       <footer className="flex items-center justify-between gap-3 bg-bureau px-4 py-2 text-[11px] font-medium text-ink sm:px-6">
         <span className="shrink-0">{strings.footerProduct}</span>

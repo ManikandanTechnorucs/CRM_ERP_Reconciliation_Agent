@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from io import BytesIO
 
@@ -36,6 +37,28 @@ THIN = Border(
 )
 COUNT_FORMAT = "#,##0"
 MONEY_FORMAT = "#,##0.00"
+
+
+_NUMBER = re.compile(r"-?\d{1,3}(?:,\d{3})*(?:\.\d{2})?")
+
+
+def _put(worksheet: Worksheet, row: int, column: int, value: object):
+    """Write a value. Source text that starts like a formula stays text."""
+    cell = worksheet.cell(row, column, value)
+    if isinstance(value, str) and value[:1] in {"=", "+", "-", "@"} and value != "-":
+        cell.value = value
+        cell.data_type = "s"
+        cell.quotePrefix = True
+    return cell
+
+
+def _as_number(value: object) -> object:
+    """Preview text such as 1,234.00 becomes a number that Excel can sum."""
+    text = str(value)
+    if not _NUMBER.fullmatch(text):
+        return text
+    plain = text.replace(",", "")
+    return float(plain) if "." in plain else int(plain)
 
 
 def _apply_header(worksheet: Worksheet, headers: tuple[str, ...] | list[str], row: int) -> None:
@@ -108,7 +131,7 @@ def _write_summary_row(
     hidden: bool = False,
 ) -> None:
     for column, value in enumerate(values, start=1):
-        cell = worksheet.cell(row_index, column, value)
+        cell = _put(worksheet, row_index, column, value)
         cell.border = THIN
         cell.font = font
         cell.alignment = Alignment(vertical="center", wrap_text=(column == 10))
@@ -185,50 +208,63 @@ def _write_summary(worksheet: Worksheet, summary: SummaryReport, subtitle: str) 
     worksheet.oddHeader.left.text = TITLE
 
 
-def _write_table(worksheet: Worksheet, headers: list[str], rows: list[list[object]], widths: list[int], tab_color: str) -> None:
-    worksheet.sheet_properties.tabColor = tab_color
-    _apply_header(worksheet, headers, 1)
-    for row_index, row in enumerate(rows, start=2):
-        for column, value in enumerate(row, start=1):
-            cell = worksheet.cell(row_index, column, value)
-            cell.border = THIN
-            cell.font = Font(name="Calibri", size=11)
-            cell.alignment = Alignment(vertical="center", wrap_text=True)
-            if isinstance(value, float):
-                cell.number_format = MONEY_FORMAT
-            if (row_index % 2) == 0:
-                cell.fill = ZEBRA_FILL
-        worksheet.row_dimensions[row_index].height = 30
-    last_row = max(1, 1 + len(rows))
-    worksheet.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{last_row}"
-    _fit_columns(worksheet, widths)
-    worksheet.freeze_panes = "A2"
-    worksheet.sheet_view.showGridLines = False
-
-
-def _write_ranking(worksheet: Worksheet, ranking: dict) -> None:
-    title = str(ranking.get("title") or "Ranking")
-    headers = [str(column) for column in ranking.get("columns") or []]
-    rows = [[str(cell) for cell in row] for row in ranking.get("rows") or []]
+def _write_question_table(worksheet: Worksheet, table: dict, subtitle: str) -> None:
+    """The question's own sheet. Rows under a group open and close with + / -."""
+    headers = [str(column) for column in table.get("columns") or []] or ["Results"]
+    children = table.get("children") or []
     worksheet.sheet_properties.tabColor = "090909"
-    worksheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=max(1, len(headers)))
-    worksheet.cell(1, 1, title).font = TITLE_FONT
-    worksheet.row_dimensions[1].height = 24
-    _apply_header(worksheet, headers or ["Ranking"], 2)
-    for row_index, row in enumerate(rows, start=3):
+    worksheet.sheet_properties.outlinePr.summaryBelow = False
+    worksheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+    title = _put(worksheet, 1, 1, f"{table.get('title') or 'Results'} | {subtitle}")
+    title.font = Font(color="FFCF23", bold=True, name="Calibri", size=14)
+    for column in range(1, len(headers) + 1):
+        worksheet.cell(1, column).fill = HEADER_FILL
+    worksheet.row_dimensions[1].height = 26
+    _apply_header(worksheet, headers, 2)
+    highlighted = {index for index, name in enumerate(headers, start=1) if "difference" in name.casefold() or name == "Change"}
+    widths = [max(14, len(name) + 4) for name in headers]
+    row_index = 3
+
+    def write(row: list[object], *, child: bool, bold: bool) -> None:
+        nonlocal row_index
         for column, value in enumerate(row, start=1):
-            cell = worksheet.cell(row_index, column, value)
+            shown = str(value) if column == 1 else _as_number(value)
+            cell = _put(worksheet, row_index, column, shown)
             cell.border = THIN
-            cell.font = Font(name="Calibri", size=11)
-            cell.alignment = Alignment(vertical="center", wrap_text=True)
-            if (row_index % 2) == 0:
+            cell.font = BOLD_FONT if bold else DETAIL_FONT
+            cell.alignment = Alignment(vertical="center", wrap_text=True, indent=1 if child and column == 1 else 0)
+            if isinstance(shown, float):
+                cell.number_format = MONEY_FORMAT
+            elif isinstance(shown, int):
+                cell.number_format = COUNT_FORMAT
+            if column in highlighted and isinstance(shown, (int, float)) and shown:
+                cell.fill = VARIANCE_FILL
+            elif row_index % 2 == 0 and not child:
                 cell.fill = ZEBRA_FILL
-        worksheet.row_dimensions[row_index].height = 22
-    last_row = max(2, 2 + len(rows))
-    worksheet.auto_filter.ref = f"A2:{get_column_letter(max(1, len(headers)))}{last_row}"
-    _fit_columns(worksheet, [28, 18, 18, 16, 16, 14][: max(1, len(headers))] or [28])
+            widths[column - 1] = min(48, max(widths[column - 1], len(str(value)) + 3))
+        dimension = worksheet.row_dimensions[row_index]
+        dimension.height = 20
+        if child:
+            dimension.outlineLevel = 1
+            dimension.hidden = True
+        row_index += 1
+
+    for index, row in enumerate(table.get("rows") or []):
+        nested = children[index] if index < len(children) else []
+        write(list(row), child=False, bold=bool(children))
+        for item in nested:
+            write([str(item[0]).strip(), *item[1:]], child=True, bold=False)
+    worksheet.auto_filter.ref = f"A2:{get_column_letter(len(headers))}{max(2, row_index - 1)}"
+    _fit_columns(worksheet, widths)
     worksheet.freeze_panes = "A3"
     worksheet.sheet_view.showGridLines = False
+
+
+def _person(line: Contribution, people: dict[str, tuple[str, str]]) -> tuple[str, str]:
+    for record_id in (line.crm_record_id, line.erp_record_id):
+        if record_id and record_id in people:
+            return people[record_id]
+    return "", ""
 
 
 _ISSUE_LABELS: dict[str, str] = {
@@ -237,12 +273,15 @@ _ISSUE_LABELS: dict[str, str] = {
     "duplicate": "Duplicate",
     "cross_date_match": "Cross-Date",
     "field_mismatch": "Field Mismatch",
+    "no_invoice": "No Invoice Number",
 }
 
 
 def _issue_label(line: Contribution) -> str:
     if line.status == "field_mismatch" and line.day_delta not in (None, 0):
         return "Cross-Date / Field Mismatch"
+    if line.status == "field_mismatch" and line.amount_variance:
+        return "Amount Difference"
     return _ISSUE_LABELS.get(line.status, line.status.replace("_", " ").title())
 
 
@@ -262,6 +301,7 @@ def _write_variance_sheet(
     headers: list[str],
     rows: list[list[object]],
     widths: list[int],
+    expand: bool = False,
 ) -> None:
     """Write one unified Variance table grouped by Issue with collapsible + / - rows."""
     worksheet.sheet_properties.tabColor = "F0B214"
@@ -291,7 +331,7 @@ def _write_variance_sheet(
             crm_total,
             erp_total,
             diff_total,
-            "",
+            *[""] * (len(headers) - 10),
         ]
         for column, value in enumerate(summary_row, start=1):
             cell = worksheet.cell(row_index, column, value)
@@ -308,7 +348,7 @@ def _write_variance_sheet(
 
         for detail_offset, row in enumerate(issue_rows):
             for column, value in enumerate(row, start=1):
-                cell = worksheet.cell(row_index, column, value)
+                cell = _put(worksheet, row_index, column, value)
                 cell.border = THIN
                 cell.font = Font(name="Calibri", size=11, color="2B2A26")
                 cell.alignment = Alignment(vertical="center", wrap_text=True)
@@ -321,7 +361,7 @@ def _write_variance_sheet(
             dim = worksheet.row_dimensions[row_index]
             dim.height = 28
             dim.outlineLevel = 1
-            dim.hidden = True
+            dim.hidden = not expand
             row_index += 1
 
     last_row = max(1, row_index - 1)
@@ -337,18 +377,22 @@ def build_workbook(
     *,
     subtitle: str,
     run_info: list[tuple[str, str]],
-    ranking: dict | None = None,
+    table: dict | None = None,
+    include_summary: bool = True,
+    include_variance: bool = True,
+    expand: bool = False,
+    people: dict[str, tuple[str, str]] | None = None,
 ) -> bytes:
-    """Create the summary workbook plus exception, cross-date, duplicate, and run sheets."""
+    """Create the workbook for one question.
+
+    `table` is the question's own sheet: a ranking, a grouped comparison, or a list. The Summary and
+    Variance sheets are added when they help. `expand` opens the Variance groups. `people` maps a
+    record id to its customer and application.
+    """
     workbook = Workbook()
-    if ranking:
-        ranking_sheet = workbook.active
-        ranking_sheet.title = "Ranking"
-        _write_ranking(ranking_sheet, ranking)
-        summary_sheet = workbook.create_sheet("Summary")
-    else:
-        summary_sheet = workbook.active
-        summary_sheet.title = "Summary"
+    workbook.remove(workbook.active)
+    if table:
+        _write_question_table(workbook.create_sheet(str(table.get("sheet") or "Results")), table, subtitle)
     info_map = dict(run_info)
     loaded_parts = [
         f"{label}: {info_map[label]}"
@@ -356,7 +400,8 @@ def build_workbook(
         if label in info_map and str(info_map[label]).strip()
     ]
     summary_subtitle = " | ".join([subtitle, *loaded_parts]) if loaded_parts else subtitle
-    _write_summary(summary_sheet, summary, summary_subtitle)
+    if include_summary:
+        _write_summary(workbook.create_sheet("Summary"), summary, summary_subtitle)
 
     variance_headers = [
         "Invoice",
@@ -370,6 +415,7 @@ def build_workbook(
         "ERP Amount",
         "Amount Difference",
         "Issue Details",
+        *(["Customer", "Application Id"] if people is not None else []),
     ]
     variance_items = sorted(
         (line for line in contributions if line.status != "same_day_match"),
@@ -394,17 +440,19 @@ def build_workbook(
             float(line.erp_amount),
             float(line.amount_variance),
             _issue_detail(line),
+            *(_person(line, people) if people is not None else ()),
         ]
         for line in variance_items
     ]
 
-    variance_sheet = workbook.create_sheet("Variance")
-    _write_variance_sheet(
-        variance_sheet,
-        variance_headers,
-        variance_rows,
-        [18, 26, 14, 14, 12, 24, 18, 16, 16, 20, 68],
-    )
+    if (include_variance and (variance_rows or include_summary)) or not workbook.sheetnames:
+        _write_variance_sheet(
+            workbook.create_sheet("Variance"),
+            variance_headers,
+            variance_rows,
+            [22, 26, 14, 14, 12, 34, 20, 16, 16, 20, 60, 24, 20][: len(variance_headers)],
+            expand=expand,
+        )
 
     buffer = BytesIO()
     workbook.save(buffer)

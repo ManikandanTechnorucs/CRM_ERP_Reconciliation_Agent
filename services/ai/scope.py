@@ -19,9 +19,9 @@ _INJECTION = re.compile(
 )
 
 _FINANCE = re.compile(
-    r"\b(crm|erp|reconcil\w*|invoice|customer|payment|channel|variance|report|amount|location|"
-    r"transaction|enquiry|enquiries|duplicate|mismatch)\b|"
-    r"(مطابق|فاتورة|عميل|دفع|قناة|تقرير|معامل|معاملات|مقارنة|فروقات|فرق)",
+    r"\b(crm|erp|reconcil\w*|invoices?|customers?|payments?|channels?|variances?|reports?|amounts?|locations?|"
+    r"transactions?|enquiry|enquiries|duplicat\w*|mismatch\w*|discrepanc(?:y|ies)|vat|revenue)\b|"
+    r"(مطابق|تسوية|ملخص|فاتورة|فواتير|عميل|دفع|قناة|تقرير|معامل|معاملات|مقارنة|فروقات|فرق|اختلاف)",
     re.IGNORECASE,
 )
 

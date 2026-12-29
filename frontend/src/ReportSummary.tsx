@@ -1,10 +1,13 @@
+import { useState } from "react";
 import type { Preview } from "./api";
-import { t, type Lang } from "./i18n";
+import { formatPage, t, type Lang } from "./i18n";
 import {
   buildSummaryTable,
   classifyPreview,
   dateRangeFromPreview,
 } from "./previewLayout";
+
+const PAGE_SIZE = 10;
 
 function emptyDash(value: string | undefined): string {
   const text = (value ?? "").trim();
@@ -23,7 +26,12 @@ export function ReportSummary({
 }) {
   const strings = t(lang);
   const dateRange = dateRangeFromPreview(preview);
-  const ranking = classifyPreview(preview) === "rank" || preview.focus === "rank";
+  const shape = classifyPreview(preview);
+  const ranking = shape === "rank" || preview.focus === "rank";
+  // Older stored reports have no question kind and keep the original layout.
+  const shaped = Boolean(preview.question_kind);
+  const facts = preview.facts ?? [];
+  const legacySummary = !shaped || (shape === "field_compare" && facts.length === 0);
   const rows = buildSummaryTable(preview, {
     transactions: strings.summaryTransactions,
     amount: strings.summaryAmountMetric,
@@ -79,7 +87,9 @@ export function ReportSummary({
         )}
       </div>
 
-      {rows.length > 0 && (
+      {shaped && facts.length > 0 && <FactsTable columns={preview.fact_columns ?? []} facts={facts} />}
+
+      {legacySummary && rows.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-line bg-paper">
           <table className="min-w-full text-left text-xs text-ink">
             <thead className="bg-mist text-[11px] uppercase tracking-wide text-ink/60">
@@ -104,10 +114,118 @@ export function ReportSummary({
         </div>
       )}
 
-      {ranking && <RankingTable preview={preview} lang={lang} />}
+      {shaped && preview.show_rows && preview.rows.length > 0 && <RowsTable preview={preview} lang={lang} />}
 
-      {preview.show_details && preview.columns.includes("Invoice") && (
+      {!shaped && ranking && <RankingTable preview={preview} lang={lang} />}
+
+      {!shaped && preview.show_details && preview.columns.includes("Invoice") && (
         <InvoiceDetails preview={preview} lang={lang} />
+      )}
+    </div>
+  );
+}
+
+function FactsTable({ columns, facts }: { columns: string[]; facts: string[][] }) {
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line bg-paper">
+      <table className="min-w-full text-start text-xs text-ink">
+        <thead className="bg-mist text-[11px] uppercase tracking-wide text-ink/60">
+          <tr>
+            {columns.map((column, index) => (
+              <th key={`${column}-${index}`} className="px-3 py-2 text-start font-semibold">
+                {column}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {facts.map((row, rowIndex) => (
+            <tr key={`${row[0] ?? "fact"}-${rowIndex}`} className="border-t border-line">
+              {row.map((value, columnIndex) => (
+                <td
+                  key={columnIndex}
+                  className={`px-3 py-2 align-top ${columnIndex === 0 ? "font-medium text-ink" : "whitespace-nowrap"}`}
+                >
+                  {emptyDash(value)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RowsTable({ preview, lang }: { preview: Preview; lang: Lang }) {
+  const strings = t(lang);
+  const [page, setPage] = useState(1);
+  const pageCount = Math.max(1, Math.ceil(preview.rows.length / PAGE_SIZE));
+  const start = (page - 1) * PAGE_SIZE;
+  const labels: Record<string, string> = {
+    Invoice: strings.summaryInvoice,
+    Date: strings.summaryDate,
+    Customer: strings.summaryCustomer,
+    Channel: strings.summaryChannel,
+    "Report Type": strings.summaryReportType,
+    "Payment Source": strings.summaryPaymentSource,
+    "CRM transactions": strings.summaryCrmTransactions,
+    "ERP transactions": strings.summaryErpTransactions,
+    "CRM amount": strings.summaryCrmAmount,
+    "ERP amount": strings.summaryErpAmount,
+    "CRM Amount": strings.summaryCrmAmount,
+    "ERP Amount": strings.summaryErpAmount,
+    "Amount difference": strings.summaryAmountDifference,
+    Difference: strings.summaryAmountDifference,
+    Differences: strings.summaryDifferences,
+    Status: strings.summaryStatus,
+    Remark: strings.summaryRemark,
+  };
+  const pageButton = "rounded-full border border-line bg-paper px-3 py-1 font-semibold text-ink disabled:opacity-40";
+  return (
+    <div>
+      <div className="overflow-x-auto rounded-xl border border-line bg-paper">
+        <table className="min-w-full text-start text-xs text-ink">
+          <thead className="bg-mist text-[11px] uppercase tracking-wide text-ink/60">
+            <tr>
+              {preview.columns.map((column) => (
+                <th key={column} className="whitespace-nowrap px-3 py-2 text-start font-semibold">
+                  {labels[column] ?? column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {preview.rows.slice(start, start + PAGE_SIZE).map((row, rowIndex) => (
+              <tr key={start + rowIndex} className="border-t border-line">
+                {preview.columns.map((column, columnIndex) => (
+                  <td
+                    key={column}
+                    className={`px-3 py-2 align-top ${column === "Remark" ? "min-w-48" : "whitespace-nowrap"}`}
+                  >
+                    {emptyDash(row[columnIndex])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pageCount > 1 && (
+        <div className="mt-2 flex items-center justify-between gap-3 text-xs text-ink/70">
+          <p>{formatPage(lang, page, pageCount, preview.rows.length)}</p>
+          <div className="flex gap-2">
+            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className={pageButton}>
+              {strings.previous}
+            </button>
+            <button type="button" disabled={page >= pageCount} onClick={() => setPage(page + 1)} className={pageButton}>
+              {strings.next}
+            </button>
+          </div>
+        </div>
+      )}
+      {preview.truncated && (
+        <p className="mt-2 text-xs text-ink/60">{strings.firstRows.replace("{rows}", String(preview.rows.length))}</p>
       )}
     </div>
   );

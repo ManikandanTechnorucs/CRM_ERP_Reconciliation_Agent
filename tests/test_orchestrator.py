@@ -282,7 +282,7 @@ def test_ranking_and_revenue_answers_and_excel():
     ranking_sheet = workbook["Ranking"]
     assert ranking_sheet["A2"].value == "Report Type"
     assert ranking_sheet["A3"].value == report_revenue.preview["rows"][0][0]
-    assert ranking_sheet["D3"].value == report_revenue.preview["rows"][0][3]
+    assert f'{ranking_sheet["D3"].value:,.2f}' == report_revenue.preview["rows"][0][3]
     assert "Summary" in workbook.sheetnames
     assert "Variance" in workbook.sheetnames
 

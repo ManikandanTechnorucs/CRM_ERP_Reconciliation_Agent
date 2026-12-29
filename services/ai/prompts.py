@@ -7,6 +7,8 @@ from __future__ import annotations
 
 INTENT_SYSTEM_PROMPT = """You plan a CRM-ERP reconciliation question. Return JSON only.
 Do not calculate amounts, counts, or variances. Do not invent invoices, customers, or amounts.
+Use only values written in the message or in previous_question. Never assume a date or a range the user did not give. Leave it null.
+Never explain why a difference happened and never say who caused it.
 
 The agent answers transaction reporting and CRM versus ERP comparison for finance users.
 If the message is personal, general chat, or unrelated, set operation to "out_of_scope".
@@ -36,10 +38,10 @@ JSON keys:
   "relative": "yesterday|today|day_before_yesterday|last_7_days|this_week|last_week|this_month|previous_month|this_quarter|last_quarter|null",
   "invoices": ["invoice numbers"],
   "filters": [{"field": "canonical_field", "operator": "equals|contains|gt|gte|lt|lte", "value": "text"}],
-  "status": "missing_in_erp|missing_in_crm|duplicate|field_mismatch|cross_date_match|unsuccessful|issues|null",
+  "status": "missing_in_erp|missing_in_crm|missing_any|duplicate|field_mismatch|cross_date_match|same_day_match|no_invoice|unsuccessful|blank_channel|issues|null",
   "difference_fields": ["total_price"],
   "group_by": "channel|date|customer|report_type|payment_source|null",
-  "metric": "count|amount|difference_count|null",
+  "metric": "count|amount|difference_count|difference_amount|null",
   "use_context": true,
   "inherit_invoices": false,
   "clarification_question": "string or null",
@@ -60,12 +62,15 @@ A bare value such as "Dubai Now" is a subject filter. If the user names the fiel
 Amount variance, amount difference, amount mismatch, and CRM vs ERP amount mismatch use difference_fields ["amount"]. Keep only paired invoices whose CRM and ERP amounts differ. Do not include CRM-only or ERP-only rows in an amount-variance question.
 CRM-only, only in CRM, missing in ERP, and in CRM but not ERP use status "missing_in_erp".
 ERP-only, only in ERP, missing in CRM, and in ERP but not CRM use status "missing_in_crm".
+Missing records with no side named use status "missing_any".
+Failed, cancelled, unsuccessful, or excluded ERP lines use status "unsuccessful". ERP lines without a channel use status "blank_channel". CRM records without an invoice number use status "no_invoice". Matched records use status "same_day_match".
 Channel, customer, payment method, report type, and payment source differences list those fields in difference_fields: channel, customer, method_of_payment, report_type, payment_source.
 A category or filtered question is never a report, even if the user says report.
 Detail language such as analyse the transaction details, show the invoices, list the transactions, or give me the records still uses the same filtered category.
 Rank "which channel", "which date", "which report type", or "which payment source" with group_by and metric.
 Highest revenue, transaction revenue, and revenue by report type, channel, customer, or payment source use metric "amount".
 Highest transaction count or number of transactions uses metric "count".
+The most differences uses metric "difference_count". The largest difference in amount uses metric "difference_amount".
 "Revenue by channel" or "Revenue by payment source" is a grouped ranking, not a full transaction list.
 Do not turn a ranking or a filtered question into a report.
 The user payload includes "language" as "en" or "ar". Write clarification_question and any other user-facing text in that language.

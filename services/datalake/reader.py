@@ -130,6 +130,18 @@ class FixtureLakeReader:
             source_file=f"fixture/{source}.csv",
         )
 
+    def read_raw_rows(self, source: str, start: date | None = None, end: date | None = None) -> list[dict[str, object]]:
+        """Return unparsed rows, including the ones the normalizer skips. The caller filters by date."""
+        from services.datalake.fixture_data import build_fixture_rows
+
+        del start, end
+        crm_rows, erp_rows = build_fixture_rows(self._today())
+        return list(crm_rows if source == "crm" else erp_rows)
+
+    def available_period(self) -> tuple[date, date] | None:
+        days = [row.business_date for source in ("crm", "erp") for row in self.read_all(source) if row.business_date]
+        return (min(days), max(days)) if days else None
+
 
 class AdlsLakeReader:
     """Read CSV or Parquet files from ADLS Gen2. Files are never modified."""
@@ -173,6 +185,42 @@ class AdlsLakeReader:
 
     def read_all(self, source: str) -> list[SourceRecord]:
         return self._read_files(source)
+
+    def _file_names(self, source: str) -> list[str]:
+        prefix = self.config.path_for_source(source)
+        extension = ".parquet" if self.config.lake_file_format == "parquet" else ".csv"
+        try:
+            paths = self._client().get_paths(path=prefix or None, recursive=True)
+            names = [str(item.name) for item in paths if not getattr(item, "is_directory", False)]
+        except DataSourceError:
+            raise
+        except Exception as exc:
+            raise DataSourceError(f"Could not list Data Lake path '{prefix or '/'}'.") from exc
+        return [name for name in names if name.lower().endswith(extension)][: self.config.lake_max_files]
+
+    def read_raw_rows(self, source: str, start: date | None = None, end: date | None = None) -> list[dict[str, object]]:
+        """Return unparsed rows, including the ones the normalizer skips. The caller filters by date."""
+        padding = timedelta(days=max(self.config.cross_date_past_days, self.config.cross_date_future_days) + 1)
+        rows: list[dict[str, object]] = []
+        for name in self._file_names(source):
+            hinted = path_date(name)
+            if hinted is not None and (
+                (start is not None and hinted < start - padding) or (end is not None and hinted > end + padding)
+            ):
+                continue
+            try:
+                content = self._client().get_file_client(name).download_file().readall()
+                rows.extend(parse_file(content, self.config.lake_file_format))
+            except DataSourceError:
+                raise
+            except Exception as exc:
+                raise DataSourceError(f"Could not read lake file '{name}'.") from exc
+        return rows
+
+    def available_period(self) -> tuple[date, date] | None:
+        """First and last dated file. File names are enough, so no file is opened."""
+        days = [day for source in ("crm", "erp") for day in map(path_date, self._file_names(source)) if day is not None]
+        return (min(days), max(days)) if days else None
 
     def _read_files(
         self,

@@ -125,6 +125,7 @@ def group_remark(items: list[Contribution]) -> str:
     missing_crm = False
     duplicate = False
     cross_date = False
+    no_invoice = False
     for item in items:
         labels.update(field_labels(item.differences))
         if item.status == "missing_in_erp":
@@ -133,6 +134,8 @@ def group_remark(items: list[Contribution]) -> str:
             missing_crm = True
         elif item.status == "duplicate":
             duplicate = True
+        elif item.status == "no_invoice":
+            no_invoice = True
         if item.day_delta not in (None, 0):
             cross_date = True
     parts: list[str] = []
@@ -145,6 +148,8 @@ def group_remark(items: list[Contribution]) -> str:
         parts.append("Missing in CRM")
     if duplicate:
         parts.append("Duplicate invoice")
+    if no_invoice:
+        parts.append("No invoice number")
     if cross_date:
         parts.append("Cross-date")
     return "; ".join(parts)
