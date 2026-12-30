@@ -61,6 +61,8 @@ class Contribution:
     differences: tuple[str, ...] = ()
     crm_record_id: str | None = None
     erp_record_id: str | None = None
+    location_key: str = ""
+    location: str = ""
 
     @property
     def enquiry_variance(self) -> int:

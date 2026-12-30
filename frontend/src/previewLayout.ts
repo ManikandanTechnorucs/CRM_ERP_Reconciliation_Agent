@@ -138,8 +138,17 @@ export function dateRangeFromPreview(preview: Preview): string {
     seen.add(value);
     dates.push(value);
   }
-  if (dates.length === 0) return "";
+  // A shortened list may not hold the first or last date.
+  if (dates.length === 0 || preview.truncated) return "";
   if (dates.length === 1) return dates[0];
+  // Dates arrive as 28/12/2026 or 28/Dec/2026.
+  const sortKey = (value: string) => {
+    const [day = "", month = "", year = ""] = value.split("/");
+    const named = "janfebmaraprmayjunjulaugsepoctnovdec".indexOf(month.slice(0, 3).toLowerCase());
+    const number = /^\d+$/.test(month) ? month : String(named / 3 + 1);
+    return `${year}${number.padStart(2, "0")}${day.padStart(2, "0")}`;
+  };
+  dates.sort((left, right) => sortKey(left).localeCompare(sortKey(right)));
   return `${dates[0]} – ${dates[dates.length - 1]}`;
 }
 
@@ -676,14 +685,6 @@ export function buildSummaryTable(
   add(labels.uniqueCustomers, "", "", overall.uniqueCustomers);
   add(labels.channels, "", "", overall.channelCount);
   add(labels.reportTypes, "", "", overall.reportTypeCount);
-  if (shape === "rank") {
-    add(
-      overall.groupKind === "date" ? labels.dates : overall.groupKind === "customer" ? labels.customers : labels.channels,
-      "",
-      "",
-      overall.groupCount,
-    );
-  }
   add(labels.matched, "", "", overall.matched);
   add(labels.crmOnly, overall.crmOnly, "", "");
   add(labels.erpOnly, "", overall.erpOnly, "");

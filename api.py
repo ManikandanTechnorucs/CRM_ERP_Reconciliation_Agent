@@ -19,6 +19,8 @@ from services.exceptions import StorageError
 from services.i18n import normalize_lang, t
 from services.jobs import start_scheduler, stop_scheduler
 from services.logging_config import configure_logging
+from services.reports.file_name import download_name
+from services.storage.blob_reports import decode_report_id
 
 logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
@@ -52,7 +54,7 @@ app.add_middleware(
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=4000)
+    message: str = Field(..., min_length=1, max_length=20000)
     session_id: str = Field(default="default-session", max_length=128)
     language: Literal["en", "ar"] = "en"
 
@@ -65,6 +67,10 @@ class PreviewModel(BaseModel):
     truncated: bool = False
     focus: str | None = None
     show_details: bool = False
+    question_kind: str | None = None
+    fact_columns: list[str] = Field(default_factory=list)
+    facts: list[list[str]] = Field(default_factory=list)
+    show_rows: bool | None = None
 
 
 class ChatResponse(BaseModel):
@@ -74,6 +80,11 @@ class ChatResponse(BaseModel):
     source: Literal["cosmos", "datalake", "blob", "none"] = "none"
     report_id: str | None = None
     download_url: str | None = None
+
+
+class YesterdayReportResponse(BaseModel):
+    download_url: str | None = None
+    message: str = ""
 
 
 def _ctx() -> AppContext:
@@ -107,17 +118,16 @@ def suggestions(lang: str = "en") -> dict[str, object]:
             {
                 "id": "yesterday",
                 "label": t("suggestion_yesterday_label", language),
+                "description": t("suggestion_yesterday_description", language),
                 "query": t("suggestion_yesterday_query", language),
+                "action": "ask",
             },
             {
-                "id": "custom-date",
-                "label": t("suggestion_date_label", language),
-                "query": t("suggestion_date_query", language),
-            },
-            {
-                "id": "custom-compare",
-                "label": t("suggestion_compare_label", language),
-                "query": t("suggestion_compare_query", language),
+                "id": "yesterday-excel",
+                "label": t("suggestion_excel_label", language),
+                "description": t("suggestion_excel_description", language),
+                "query": t("suggestion_excel_query", language),
+                "action": "download",
             },
         ]
     }
@@ -154,10 +164,28 @@ def chat(body: ChatRequest) -> ChatResponse:
         return ChatResponse(response_type="error", answer=t("unavailable", language))
 
 
+@app.get("/api/reports/yesterday", response_model=YesterdayReportResponse)
+def yesterday_report(lang: str = "en") -> YesterdayReportResponse:
+    """Prepare yesterday's workbook. Without data there is a message and no link."""
+    language = normalize_lang(lang)
+    try:
+        result = _ctx().orchestrator.yesterday_report(language)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Yesterday's report could not be prepared")
+        return YesterdayReportResponse(message=t("unavailable", language))
+    if result.download_url:
+        return YesterdayReportResponse(download_url=result.download_url)
+    return YesterdayReportResponse(message=result.answer)
+
+
 @app.get("/api/reports/{report_id}/download")
 def download_report(report_id: str) -> Response:
+    context = _ctx()
     try:
-        content, filename = _ctx().reports.get_xlsx(report_id)
+        content, _stored_name = context.reports.get_xlsx(report_id)
+        filename = download_name(decode_report_id(report_id), context.orchestrator.now().astimezone(_config.zone))
     except StorageError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(

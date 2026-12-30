@@ -76,11 +76,34 @@ def test_yesterday_report_preview_download_and_cache():
     merges = {str(item) for item in sheet.merged_cells.ranges}
     assert {"D3:E3", "F3:G3", "H3:I3", "A3:A4", "J3:J4"} <= merges
     assert workbook["Summary"]["A1"].value == "Reconciliation Summary – CRM vs ERP"
+    assert "rows loaded" not in sheet["A2"].value
+    assert "Result rows: " in sheet["A2"].value
     second = context.orchestrator.handle(
         "session-1",
         "Yesterday's reconciliation report is ready. Would you like to preview it?",
     )
     assert second.source == "blob"
+
+
+def test_stored_report_with_an_older_layout_is_rebuilt():
+    context = _context()
+    yesterday = context.orchestrator.today() - timedelta(days=1)
+    first = context.orchestrator.handle("layout-1", WELCOME_YESTERDAY)
+    old_preview = {key: value for key, value in first.preview.items() if key != "workbook_layout"}
+    context.reports.files.clear()
+    old = context.reports.save(
+        b"old layout",
+        report_date=yesterday,
+        generated_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        answer=first.answer,
+        source="cosmos",
+        preview=old_preview,
+        scheduled=False,
+    )
+    rebuilt = context.orchestrator.yesterday_report()
+    assert rebuilt.source != "blob"
+    assert rebuilt.report_id != old.report_id
+    assert context.orchestrator.yesterday_report().report_id == rebuilt.report_id
 
 
 def test_stale_superapp_remark_is_recomputed():
@@ -282,7 +305,7 @@ def test_ranking_and_revenue_answers_and_excel():
     ranking_sheet = workbook["Ranking"]
     assert ranking_sheet["A2"].value == "Report Type"
     assert ranking_sheet["A3"].value == report_revenue.preview["rows"][0][0]
-    assert ranking_sheet["D3"].value == report_revenue.preview["rows"][0][3]
+    assert f'{ranking_sheet["D3"].value:,.2f}' == report_revenue.preview["rows"][0][3]
     assert "Summary" in workbook.sheetnames
     assert "Variance" in workbook.sheetnames
 

@@ -7,13 +7,23 @@ from datetime import date, datetime, timedelta
 
 from services.calendar_utils import format_business_date
 from services.i18n import normalize_lang, t
-from services.reconciliation.engine import reconcile_range
 from services.reconciliation.fields import label_for
 from services.reconciliation.models import Contribution, SourceRecord
 from services.reconciliation.normalizer import comparison_text, parse_money
-from services.reports.excel_report import build_workbook, workbook_subtitle
+from services.reports.excel_report import WORKBOOK_LAYOUT, build_workbook, workbook_subtitle
 from services.reports.summary import SUMMARY_HEADERS, SummaryReport, build_summary, format_count, format_money
-from services.reporting.source import load_records
+from services.reporting.figures import (
+    build_views,
+    fact_columns,
+    long_date,
+    period_label,
+    postings_by_record,
+    summary_answer,
+    summary_brief,
+    summary_facts,
+    turn_amounts,
+)
+from services.reporting.prep import NO_INVOICE, available_period, load_period, match_period
 
 MAX_RANGE_DAYS = 62
 
@@ -217,42 +227,20 @@ def date_label(start: date, end: date) -> str:
     return f"{format_business_date(start)} to {format_business_date(end)}"
 
 
-def narrate(lines: list[Contribution], label: str, source_name: str, language: str = "en") -> str:
-    del source_name
-    lang = normalize_lang(language)
-    totals = totals_from_lines(lines)
-    if totals["crm_enquiries"] == "0" and totals["erp_enquiries"] == "0":
-        return t("no_records_for", lang, label=label)
-    cross = sum(1 for line in lines if line.status == "cross_date_match")
-    missing_erp = sum(line.crm_count for line in lines if line.status == "missing_in_erp")
-    missing_crm = sum(line.erp_count for line in lines if line.status == "missing_in_crm")
-    mismatches = sum(1 for line in lines if line.status == "field_mismatch")
-    duplicates = sum(1 for line in lines if line.status == "duplicate")
-    text = t(
-        "recon_for",
-        lang,
-        label=label,
-        crm_enquiries=totals["crm_enquiries"],
-        crm_amount=totals["crm_amount"],
-        erp_enquiries=totals["erp_enquiries"],
-        erp_amount=totals["erp_amount"],
-        enquiry_variance=totals["enquiry_variance"],
-        amount_variance=totals["amount_variance"],
-    )
-    notes = []
-    if cross:
-        notes.append(t("note_cross", lang, n=cross))
-    if missing_erp:
-        notes.append(t("note_missing_erp", lang, n=missing_erp))
-    if missing_crm:
-        notes.append(t("note_missing_crm", lang, n=missing_crm))
-    if mismatches:
-        notes.append(t("note_mismatch", lang, n=mismatches))
-    if duplicates:
-        notes.append(t("note_duplicate", lang, n=duplicates))
-    if notes:
-        text += " " + ", ".join(notes) + "."
+def no_data_text(reader, label: str, language: str) -> str:
+    """Say that a date has no data, and which dates do."""
+    text = t("no_data_for", language, label=label)
+    span = available_period(reader)
+    if span:
+        text += t("data_available", language, start=long_date(span[0]), end=long_date(span[1]))
     return text
+
+
+def people_by_record(records: list[SourceRecord]) -> dict[str, tuple[str, str]]:
+    """Customer and application for each record, for the workbook."""
+    return {
+        record.record_id: (record.display.get("customer") or "", record.display.get("application_id") or "") for record in records
+    }
 
 
 def render_report(
@@ -273,20 +261,20 @@ def render_report(
     preview_mode: str = "summary",
     title: str = "Reconciliation Summary – CRM vs ERP",
     language: str = "en",
+    question_kind: str = "summary",
+    claimed: int | None = None,
+    quoted: str | None = None,
+    persist: bool = True,
 ) -> dict:
     """Compare the range and store an Excel workbook. Numbers come only from the loaded records."""
     lang = normalize_lang(language)
-    crm, erp, source_name = load_records(reader, store, config, start, end, today)
-    crm, erp = _restrict(crm, erp, invoices, filters)
-    lines = reconcile_range(
-        crm,
-        erp,
-        start,
-        end,
-        past_days=config.cross_date_past_days,
-        future_days=config.cross_date_future_days,
-        tolerance=config.tolerance,
-    )
+    period = load_period(reader, store, config, start, end, today)
+    crm, erp = _restrict(period.crm, period.erp, invoices, filters)
+    period.crm, period.erp = crm, erp
+    if invoices or filters:
+        period.no_invoice = []
+    source_name = period.source
+    lines = match_period(period, config, start, end)
     if difference_field:
         label = label_for(difference_field)
         lines = [line for line in lines if any(label in item for item in line.differences)]
@@ -294,8 +282,37 @@ def render_report(
         lines = [line for line in lines if line.status == status]
     summary = build_summary(lines)
     label = date_label(start, end)
-    answer = narrate(lines, label, source_name, language=lang)
-    preview = summary_preview(summary, lines) if preview_mode == "summary" else line_preview(lines, title)
+    spoken = period_label(start, end)
+    views = build_views(period, lines, config.tolerance)
+    if views:
+        answer = summary_answer(views, period, spoken, question_kind, lang, claimed, quoted)
+    else:
+        answer = no_data_text(reader, spoken, lang)
+    if preview_mode == "summary":
+        preview = summary_preview(summary, [view.line for view in views])
+    else:
+        preview = line_preview(lines, title)
+    preview.update(
+        question_kind=question_kind,
+        fact_columns=fact_columns(lang),
+        facts=summary_facts(views, period, question_kind, lang),
+        show_rows=False,
+        language=lang,
+        brief=summary_brief(views, spoken, lang) if views else "",
+        workbook_layout=WORKBOOK_LAYOUT,
+        amounts=turn_amounts(views, question_kind),
+    )
+    result = {
+        "answer": answer,
+        "brief": preview["brief"],
+        "preview": preview,
+        "source": source_name,
+        "report_id": None,
+        "lines": lines,
+        **preview["amounts"],
+    }
+    if not persist or (not views and not scheduled):
+        return result
     subtitle = workbook_subtitle(
         source=source_name,
         timezone_name=config.business_timezone,
@@ -304,7 +321,9 @@ def render_report(
     )
     content = build_workbook(
         summary,
-        lines,
+        [view.line for view in views],
+        people=people_by_record([*crm, *erp, *period.no_invoice]),
+        postings=postings_by_record(views),
         subtitle=subtitle,
         run_info=[
             ("Report dates", label),
@@ -314,12 +333,12 @@ def render_report(
             ("Cross-date future days", str(config.cross_date_future_days)),
             ("Amount tolerance", str(config.tolerance)),
             ("Generated at", generated_at.isoformat()),
-            ("CRM rows loaded", str(len(crm))),
-            ("ERP rows loaded", str(len(erp))),
+            ("ERP lines excluded", str(len(period.excluded))),
             ("Result rows", str(len(lines))),
         ],
     )
-    single_date = start if start == end else None
+    # Only the full summary is stored under its date. A count or an amount must not replace it.
+    single_date = start if start == end and question_kind == "summary" and claimed is None else None
     stored = reports.save(
         content,
         report_date=single_date,
@@ -328,10 +347,11 @@ def render_report(
         source=source_name,
         preview=preview,
         scheduled=scheduled,
+        period=(start, end),
     )
     run_id = uuid.uuid4().hex[:12]
     audit = []
-    for index, line in enumerate(lines):
+    for index, line in enumerate(line for line in lines if line.status != NO_INVOICE):
         audit.append(
             {
                 "id": f"{run_id}_{index:05d}",
@@ -354,10 +374,5 @@ def render_report(
         import logging
 
         logging.getLogger(__name__).exception("Match audit could not be saved")
-    return {
-        "answer": answer,
-        "preview": preview,
-        "source": source_name,
-        "report_id": stored.report_id,
-        "lines": lines,
-    }
+    result["report_id"] = stored.report_id
+    return result

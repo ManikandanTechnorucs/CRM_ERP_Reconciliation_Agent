@@ -5,6 +5,13 @@ export interface Suggestion {
   id: string;
   label: string;
   query: string;
+  description?: string;
+  action?: "ask" | "download";
+}
+
+export interface YesterdayReport {
+  download_url: string | null;
+  message: string;
 }
 
 export interface Preview {
@@ -15,6 +22,10 @@ export interface Preview {
   truncated: boolean;
   focus?: string | null;
   show_details?: boolean;
+  question_kind?: string | null;
+  fact_columns?: string[];
+  facts?: string[][];
+  show_rows?: boolean | null;
 }
 
 export interface ChatResponse {
@@ -40,6 +51,23 @@ export async function fetchSuggestions(lang: Lang): Promise<Suggestion[]> {
   }
   const payload = (await response.json()) as { questions: Suggestion[] };
   return payload.questions;
+}
+
+export async function prepareYesterdayReport(lang: Lang): Promise<YesterdayReport> {
+  const response = await fetch(`/api/reports/yesterday?lang=${lang}`);
+  if (!response.ok) {
+    throw new Error(t(lang).downloadFailed);
+  }
+  return (await response.json()) as YesterdayReport;
+}
+
+export function startDownload(url: string): void {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 export async function sendMessage(sessionId: string, message: string, language: Lang): Promise<ChatResponse> {
