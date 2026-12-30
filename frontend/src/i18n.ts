@@ -16,7 +16,7 @@ const copy = {
     welcomeTitle: "What would you like to reconcile?",
     welcomeBody:
       "Ask for a date report, an invoice, a customer, or a payment comparison. Figures come from CRM and ERP records, not from the assistant.",
-    placeholder: "Ask about an invoice, customer, date, or payment source",
+    placeholder: "Ask me",
     ariaQuestion: "Reconciliation question",
     send: "Send",
     busy: "Preparing the reconciliation…",
