@@ -15,6 +15,25 @@ function emptyDash(value: string | undefined): string {
   return text;
 }
 
+// Transactions, Amount and Matched always come first in a summary and are always shown.
+const ESSENTIAL_ROWS = 3;
+
+function hasValue(value: string | undefined): boolean {
+  const text = emptyDash(value);
+  if (text === "-" || /^(n\/?a|unavailable)$/i.test(text)) return false;
+  const number = Number(text.replace(/[,%]/g, ""));
+  // Text such as "3 Cancelled" is a value.
+  return Number.isNaN(number) || number !== 0;
+}
+
+/** Hides a metric only when its count and all its values are empty, so an issue with a net difference of 0.00 stays. */
+function visibleSummaryFacts(facts: string[][]): string[][] {
+  return facts.filter(([label = "", ...values], index) => {
+    const count = label.match(/\(([\d,]+)\)\s*$/)?.[1];
+    return index < ESSENTIAL_ROWS || hasValue(count) || values.some(hasValue);
+  });
+}
+
 export function ReportSummary({
   preview,
   downloadUrl,
@@ -30,7 +49,8 @@ export function ReportSummary({
   const ranking = shape === "rank" || preview.focus === "rank";
   // Older stored reports have no question kind and keep the original layout.
   const shaped = Boolean(preview.question_kind);
-  const facts = preview.facts ?? [];
+  const allFacts = preview.facts ?? [];
+  const facts = preview.question_kind === "summary" ? visibleSummaryFacts(allFacts) : allFacts;
   const legacySummary = !shaped || (shape === "field_compare" && facts.length === 0);
   const rows = buildSummaryTable(preview, {
     transactions: strings.summaryTransactions,

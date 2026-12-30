@@ -19,6 +19,8 @@ from services.exceptions import StorageError
 from services.i18n import normalize_lang, t
 from services.jobs import start_scheduler, stop_scheduler
 from services.logging_config import configure_logging
+from services.reports.file_name import download_name
+from services.storage.blob_reports import decode_report_id
 
 logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
@@ -180,8 +182,10 @@ def yesterday_report(lang: str = "en") -> YesterdayReportResponse:
 
 @app.get("/api/reports/{report_id}/download")
 def download_report(report_id: str) -> Response:
+    context = _ctx()
     try:
-        content, filename = _ctx().reports.get_xlsx(report_id)
+        content, _stored_name = context.reports.get_xlsx(report_id)
+        filename = download_name(decode_report_id(report_id), context.orchestrator.now().astimezone(_config.zone))
     except StorageError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(

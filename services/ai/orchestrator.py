@@ -7,14 +7,16 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from services.ai import guardrails
-from services.ai.intent import SUMMARY_KINDS, QueryIntent, merge_with_context, needs_date, parse_deterministic, plan_from_dict, plan_to_dict
+from services.ai import guardrails, memory
+from services.ai.dates import named_range
+from services.ai.intent import SUMMARY_KINDS, QueryIntent, merge_with_context, needs_date, parse_deterministic, plan_from_dict, plan_to_dict, waiting_plan
 from services.exceptions import DataSourceError
 from services.i18n import normalize_lang, t
 from services.reporting.analyse import execute_query
-from services.reporting.figures import long_date
+from services.reporting.figures import long_date, period_label
 from services.reporting.prep import available_period
 from services.reporting.service import range_is_too_long, render_report
+from services.reports.excel_report import WORKBOOK_LAYOUT
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,9 @@ _FORBIDDEN = re.compile(r"\b(cosmos(?:\s+db)?|data\s+lake|datalake|blob storage|
 _STALE_SUPERAPP = "SuperApp Payment Number"
 # The same daily question asked again within this time gets the stored report. "Re-run" always reads again.
 _REPEAT_WINDOW = timedelta(minutes=15)
+_EXPORT_NAMES = frozenset({
+    "missing_erp", "missing_crm", "duplicate", "amount_difference", "no_invoice", "matched", "matched_list", "differences", "by_type", "variance", "summary",
+})
 
 
 @dataclass
@@ -89,12 +94,19 @@ class Orchestrator:
             if not prior.get("last_plan"):
                 self._save(session_id, pending="date", prior=prior)
                 return ChatResult(response_type="clarification", answer=t("rerun_empty", lang))
-            return self._answer(session_id, plan_from_dict(prior["last_plan"], lang), lang, reuse=False)
+            turns = memory.recent(prior)
+            question = turns[-1]["question"] if turns else message
+            return self._answer(session_id, plan_from_dict(prior["last_plan"], lang), lang, question=question, prior=prior, reuse=False)
 
         pending = prior.get("pending")
         if pending not in {"date", "filters"}:
             pending = None
-        intent = self.intent.understand(
+        earlier = memory.resolve(
+            message, state=prior, pending=pending, today=self.today(), day_first=self.config.date_day_first, lang=lang
+        )
+        if earlier is not None and earlier.operation == "recall":
+            return ChatResult(response_type="table", answer=_plain(earlier.answer or ""))
+        intent = earlier or self.intent.understand(
             message, today=self.today(), pending=pending, context=prior, language=lang
         )
         intent.language = lang
@@ -105,26 +117,62 @@ class Orchestrator:
             self._save(session_id, pending=None, prior=prior)
             return ChatResult(response_type=intent.operation, answer=_plain(intent.answer or ""))
 
-        intent = merge_with_context(intent, prior)
+        exporting = bool(intent.extras.get("export"))
+        if intent.extras.pop("ask_date", False) and not intent.date_from:
+            self._save(session_id, pending="date", prior=prior, pending_plan=waiting_plan(intent))
+            return ChatResult(response_type="clarification", answer=self._which_dates(intent, prior, lang))
+        if earlier is None:
+            intent = merge_with_context(intent, prior)
         intent.language = lang
         if intent.operation == "export":
             return self._export(prior, lang)
-        return self._answer(session_id, intent, lang, prior=prior)
+        if exporting:
+            intent.extras["export"] = True
+        result = self._answer(session_id, intent, lang, question=message, prior=prior)
+        return self._exported(session_id, intent, result, lang) if exporting else result
 
-    def _answer(self, session_id: str, intent: QueryIntent, lang: str, *, prior: dict | None = None, reuse: bool = True) -> ChatResult:
+    def _which_dates(self, intent: QueryIntent, prior: dict, lang: str) -> str:
+        """Ask which dates to export, with the usual choices and the date the chat is about."""
+        today = self.today()
+        yesterday, last_week = named_range("yesterday", today), named_range("last_week", today)
+        what = t(f"export_what_{intent.question_kind}", lang) if intent.question_kind in _EXPORT_NAMES else t("export_what_list", lang)
+        if intent.filters:
+            what += f" ({', '.join(item.value for item in intent.filters)})"
+        lines = [
+            t("export_which", lang, what=what), "",
+            t("export_yesterday", lang, date=period_label(*yesterday)),
+            t("export_last_week", lang, dates=period_label(*last_week)),
+            t("export_exact", lang, date=long_date(today - timedelta(days=5))),
+        ]
+        last = plan_from_dict(prior.get("last_plan") or {}, lang)
+        if last.date_from and last.date_to and (last.date_from, last.date_to) not in {yesterday, last_week}:
+            lines.append(t("export_same", lang, dates=period_label(last.date_from, last.date_to)))
+        return "\n".join(lines)
+
+    def _exported(self, session_id: str, intent: QueryIntent, result: ChatResult, lang: str) -> ChatResult:
+        """Say that the file is ready, or keep the request open for another date when there is nothing to export."""
+        if result.response_type in {"error", "clarification"}:
+            return result
+        if result.download_url:
+            result.answer += t("export_file_ready", lang)
+        elif intent.date_from:
+            self._save(session_id, pending="date", prior=self._state(session_id), pending_plan=waiting_plan(intent))
+            result.answer += t("export_other_date", lang)
+        return result
+
+    def _answer(self, session_id: str, intent: QueryIntent, lang: str, *, question: str, prior: dict, reuse: bool = True) -> ChatResult:
         """Answer a planned question, or ask for the one detail it still needs."""
-        prior = prior or {}
         unresolved = intent.single_invoice_context and not intent.invoices
         if unresolved or needs_date(intent):
             lost = unresolved or (intent.use_context and not prior.get("last_plan"))
-            self._save(session_id, pending="date", prior=prior, pending_plan=None if unresolved else plan_to_dict(intent))
+            self._save(session_id, pending="date", prior=prior, pending_plan=None if unresolved else waiting_plan(intent))
             return ChatResult(response_type="clarification", answer=t("clarify_context" if lost else "clarify_date", lang))
         if intent.date_from and intent.date_to and not intent.compare_from and range_is_too_long(intent.date_from, intent.date_to):
-            self._save(session_id, pending="date", prior=prior, pending_plan=plan_to_dict(intent))
+            self._save(session_id, pending="date", prior=prior, pending_plan=waiting_plan(intent))
             return ChatResult(response_type="clarification", answer=t("too_long", lang) + self._available(lang))
         if intent.question_kind in SUMMARY_KINDS and not intent.filters and not intent.invoices:
-            return self._report(session_id, intent, reuse=reuse)
-        return self._analyse(session_id, intent)
+            return self._report(session_id, intent, question=question, prior=prior, reuse=reuse)
+        return self._analyse(session_id, intent, question=question, prior=prior)
 
     def _available(self, lang: str) -> str:
         span = available_period(self.reader)
@@ -237,22 +285,26 @@ class Orchestrator:
             download_url=f"/api/reports/{report_id}/download" if report_id else None,
         )
 
-    def _report(self, session_id: str, intent: QueryIntent, *, reuse: bool = True) -> ChatResult:
+    def _report(self, session_id: str, intent: QueryIntent, *, question: str, prior: dict, reuse: bool = True) -> ChatResult:
         lang = normalize_lang(intent.language)
         claimed = intent.extras.get("claimed")
         daily = intent.question_kind == "summary" and intent.date_from == intent.date_to and claimed is None
         if daily and reuse:
             cached = self._cached(intent.date_from, lang, None if intent.use_cache else _REPEAT_WINDOW)
             if cached is not None:
+                stored = cached.preview or {}
+                amounts = stored.get("amounts") or {"difference": (stored.get("totals") or {}).get("amount_variance")}
                 self._save(
                     session_id,
                     pending=None,
-                    prior={},
+                    prior=prior,
                     intent=intent,
                     invoice_numbers=[],
                     report_id=cached.report_id,
                     download_url=cached.download_url,
-                    brief=(cached.preview or {}).get("brief") or "",
+                    brief=stored.get("brief") or "",
+                    question=question,
+                    rendered={"answer": cached.answer, "brief": stored.get("brief"), **amounts},
                 )
                 return cached
         try:
@@ -270,6 +322,7 @@ class Orchestrator:
                 language=lang,
                 question_kind=intent.question_kind,
                 claimed=claimed,
+                quoted=intent.extras.get("quoted"),
             )
         except DataSourceError:
             logger.exception("Source read failed")
@@ -281,12 +334,15 @@ class Orchestrator:
         self._save(
             session_id,
             pending=None if active else "date",
-            prior={},
+            prior=prior,
             intent=intent,
             invoice_numbers=invoices,
             report_id=report_id,
             download_url=download,
             brief=rendered["brief"],
+            question=question,
+            # A date without data asks for another date, so there is nothing to remember.
+            rendered=rendered if active else None,
         )
         answer = rendered["answer"]
         if active and intent.extras.get("cause"):
@@ -294,13 +350,13 @@ class Orchestrator:
         return ChatResult(
             response_type="reconciliation",
             answer=_plain(answer),
-            preview=rendered["preview"] if active else None,
+            preview=rendered["preview"] if active and intent.question_kind != "variance" else None,
             source=rendered["source"],
             report_id=report_id,
             download_url=download,
         )
 
-    def _analyse(self, session_id: str, intent: QueryIntent) -> ChatResult:
+    def _analyse(self, session_id: str, intent: QueryIntent, *, question: str, prior: dict) -> ChatResult:
         lang = normalize_lang(intent.language)
         try:
             rendered = execute_query(
@@ -321,17 +377,20 @@ class Orchestrator:
         self._save(
             session_id,
             pending=None,
-            prior={},
+            prior=prior,
             intent=intent,
             invoice_numbers=list(rendered.get("invoice_numbers") or []),
             report_id=report_id,
             download_url=download,
             brief=rendered.get("brief") or "",
+            question=question,
+            rendered=rendered,
         )
         return ChatResult(
             response_type="table",
             answer=_plain(rendered["answer"]),
-            preview=preview,
+            # The breakdown is the whole answer. Its table is in the Excel file.
+            preview=preview if intent.question_kind != "variance" else None,
             source=rendered["source"],
             report_id=report_id,
             download_url=download,
@@ -346,9 +405,11 @@ class Orchestrator:
                 response_type="clarification",
                 answer=t("export_empty", lang),
             )
+        turns = memory.recent(prior)
+        named = turns and turns[-1].get("report_id") == report_id
         return ChatResult(
             response_type="table",
-            answer=t("export_ready", lang),
+            answer=t("export_ready_for", lang, question=turns[-1]["question"]) if named else t("export_ready", lang),
             preview=None,
             source="none",
             report_id=report_id,
@@ -366,6 +427,8 @@ class Orchestrator:
         if stored is None or _mentions_superapp(stored.answer) or _mentions_superapp(stored.preview):
             return None
         preview = stored.preview or {}
+        if preview.get("workbook_layout") != WORKBOOK_LAYOUT:
+            return None
         if preview.get("question_kind") != "summary" or preview.get("language") != lang or not _report_has_rows(preview):
             return None
         if max_age is not None:
@@ -405,9 +468,17 @@ class Orchestrator:
         download_url: str | None = None,
         brief: str = "",
         pending_plan: dict | None = None,
+        question: str = "",
+        rendered: dict | None = None,
     ) -> None:
+        turns = memory.recent(prior)
         if intent:
             last_plan = plan_to_dict(intent)
+            if rendered is not None:
+                turns = memory.remember(
+                    turns, question=question, plan=last_plan, rendered=rendered, report_id=report_id, download_url=download_url,
+                    lang=normalize_lang(intent.language),
+                )
             numbers = invoice_numbers or []
             saved_report = report_id
             saved_download = download_url
@@ -428,6 +499,7 @@ class Orchestrator:
                     "download_url": saved_download,
                     "brief": brief,
                     "pending_plan": pending_plan if pending == "date" else None,
+                    "turns": turns,
                 },
             )
         except Exception:

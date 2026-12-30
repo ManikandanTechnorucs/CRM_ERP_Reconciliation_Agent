@@ -47,8 +47,8 @@ def _rows(today: date):
     ]
     erp += [
         erp_row("INV-1011", "APP-1011", "90.00", **{"Channel": "", "Channel ID": "", "Channel Name": "", "Institution ID": "31003"}),
-        erp_row("INV-1012", "APP-1012", "45.00", **{"Payment Gateway Transactions ID": "GW-1"}),
-        erp_row("INV-1012", "APP-1012", "45.00", **{"Payment Gateway Transactions ID": "GW-2"}),
+        erp_row("INV-1012", "APP-1012", "45.00", **{"Payment Gateway Transactions ID": "GW-1", "CRM Payment reference": "PAY-APP-1012", "Created": "2026-08-11T21:47:52"}),
+        erp_row("INV-1012", "APP-1012", "45.00", **{"Payment Gateway Transactions ID": "GW-2", "CRM Payment reference": "PAY-APP-1012", "Created": "2026-08-11T22:04:52"}),
         erp_row("INV-1013", "APP-1013", "35.00", Status="Failed"),
     ]
     # One amount difference on the day before, so that two days can be compared.

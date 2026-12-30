@@ -3,13 +3,17 @@
 The questions are written for these rows. No question from the UAT Questions sheet is run.
 """
 
+import re
 from datetime import date
+from decimal import Decimal
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 from openpyxl import load_workbook
 
-from services.ai.intent import merge_with_context, needs_date, parse_deterministic, plan_to_dict
+from services.ai.intent import merge_with_context, needs_date, parse_deterministic, plan_to_dict, quoted_amount
+from services.reporting import figures
 from uat_fixture import AUGUST, make_context
 
 TODAY = date(2026, 8, 12)
@@ -156,7 +160,7 @@ def test_lookup_explains_the_failed_line_and_the_duplicate(ask):
 def test_two_days_are_compared_and_not_added(ask):
     result = ask("Compare 10 Aug 2026 and 11 Aug 2026")
     assert result.preview["fact_columns"][1:3] == ["10 Aug 2026", "11 Aug 2026"]
-    assert result.preview["facts"][0][1:] == ["1", "10", "9"]
+    assert result.preview["facts"][0][1:] == ["1", "10", "+9"]
     assert "AED 2.00" in result.answer and "AED 105.00" in result.answer and "AED 107.00" not in result.answer
     assert _book(ask, result).sheetnames[0] == "Day comparison"
     assert "12 Aug 2026" in ask("Compare 11 Aug 2026 and 12 Aug 2026").answer
@@ -188,3 +192,154 @@ def test_api_accepts_the_new_preview_fields(ask):
     assert model.question_kind == "missing_erp" and model.show_rows is True
     old = api.PreviewModel(title="Old", columns=[], rows=[])
     assert old.question_kind is None and old.facts == []
+
+
+# --- What the amount difference is made up of ------------------------------------------------------------------------
+
+BREAKDOWN = """The AED 105.00 difference on 11 Aug 2026 (CRM higher) is made up of:
+
+• Missing in ERP: 2 invoices, AED 105.00
+• Duplicate in CRM: 1 invoice, AED 30.00
+• Amount difference: 1 invoice, AED 20.00
+• No invoice number: 1 sale, AED 20.00
+• Not in CRM: 1 invoice, -AED 25.00 (ERP higher)
+• Duplicate in ERP: 1 invoice, -AED 45.00 (ERP higher)
+
+Amounts exclude VAT."""
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Break down the 105.00 difference in 11 aug daily report", "Break down the difference on 11 Aug 2026", "Breakdown of the difference for 11 Aug",
+        "What makes up the difference on 11 Aug?", "Break the AED 105 difference down for 11 aug",
+    ],
+)
+def test_a_breakdown_is_the_whole_answer(ask, question):
+    result = ask(question)
+    assert result.answer == BREAKDOWN
+    assert result.preview is None
+    assert _book(ask, result).sheetnames == ["Summary", "Variance"]
+
+
+def test_the_breakdown_lines_add_up_to_the_difference(ask):
+    amounts = [Decimal(sign + value) for sign, value in re.findall(r"^•.*?, (-?)AED ([\d.]+)", ask("Break down the difference for 11 Aug 2026").answer, re.M)]
+    assert sum(amounts) == Decimal("105.00")
+    assert amounts == sorted(amounts, reverse=True)
+
+
+def test_a_wrong_quoted_amount_is_corrected_first(ask):
+    result = ask("Break down the 100.00 difference for 11 Aug 2026")
+    assert result.answer == "The difference is AED 105.00, not AED 100.00.\n\n" + BREAKDOWN
+
+
+def test_why_adds_that_the_cause_is_unknown(ask):
+    result = ask("Why is there a 105.00 difference on 11 Aug 2026?")
+    assert result.answer.startswith(BREAKDOWN) and "reason is not in the CRM or ERP data" in result.answer
+
+
+def test_a_filtered_breakdown_has_no_table_but_has_the_file(ask):
+    ask("Show Branch channel transactions for 11 Aug 2026")
+    result = ask("break down the total difference for channel Web on 11 Aug 2026")
+    assert "for Web, 11 Aug 2026 (CRM higher) is made up of:" in result.answer
+    assert result.preview is None and result.download_url
+
+
+def test_the_breakdown_in_arabic(ask):
+    result = ask("اشرح الفرق ليوم 11/08/2026", language="ar")
+    assert result.answer.startswith("يتكون الفرق AED 105.00 بتاريخ 11 Aug 2026 (CRM أعلى) من:")
+    assert "• بدون رقم فاتورة: 1 عملية بيع، AED 20.00" in result.answer
+    assert result.preview is None and result.download_url
+
+
+def _view(kind: str, crm: str, erp: str):
+    line = SimpleNamespace(crm_count=1, crm_amount=Decimal(crm), erp_count=1, erp_amount=Decimal(erp))
+    return SimpleNamespace(kind=kind, line=line)
+
+
+def test_breakdown_edge_cases():
+    def answer(*views, quoted=None):
+        return figures.variance_answer(list(views), "26 Dec 2026", "en", quoted)
+
+    # A rounding amount inside the tolerance is listed, so the lines still add up.
+    assert "• Rounding on matched invoices: 1 invoice, AED 0.01" in answer(_view("matched", "10.01", "10.00"), _view("amount", "9.00", "5.00"))
+    assert answer(_view("amount", "5.00", "9.00")).startswith("The -AED 4.00 difference on 26 Dec 2026 (ERP higher)")
+    level = answer(_view("missing_erp", "5.00", "0.00"), _view("missing_crm", "0.00", "5.00"))
+    assert level.startswith("The CRM and ERP totals on 26 Dec 2026 are equal") and "AED 5.00" in level
+    assert answer(_view("matched", "5.00", "5.00")) == "There is no amount difference between CRM and ERP on 26 Dec 2026."
+    assert "do not change the amount: " in answer(_view("field", "5.00", "5.00"))
+    assert "not AED" not in answer(_view("amount", "253.75", "0.00"), quoted="253")
+    assert answer(_view("amount", "253.75", "0.00"), quoted="250").startswith("The difference is AED 253.75, not AED 250.00.")
+
+
+@pytest.mark.parametrize(
+    ("text", "amount"),
+    [
+        ("Break down the 253.75 difference", "253.75"), ("why AED 1,250?", "1250"), ("why 253.75?", "253.75"), ("the 1,250.50 gap", "1250.50"),
+        ("why are there 14 differences?", None), ("show invoice INV-1002.50", None), ("difference for the last 7 days", None), ("99.5% matched", None),
+    ],
+)
+def test_quoted_amounts(text, amount):
+    assert quoted_amount(text) == amount
+
+
+def test_decimals_are_not_read_as_a_claimed_count():
+    assert "claimed" not in _parse("Why are there 253.75 differences for 11 Aug 2026?").extras
+
+
+@pytest.mark.parametrize(
+    ("question", "sentence", "first"),
+    [
+        ("List the invoices missing in ERP, highest first", "2 invoices are missing in ERP for 11 Aug 2026, total AED 105.00. The highest is INV-1002 at AED 70.00.", "INV-1002"),
+        ("List the invoices missing in ERP, lowest first", "The lowest is INV-1013 at AED 35.00.", "INV-1013"),
+        ("Show duplicates sorted by amount", "The highest difference is AED 45.00, on INV-1012.", "INV-1012"),
+        ("List all transactions from high to low", "The highest is INV-1003 at AED 200.00.", "INV-1003"),
+    ],
+)
+def test_sorted_lists_name_the_top_row(ask, question, sentence, first):
+    result = ask(f"{question} for 11 Aug 2026")
+    assert sentence in result.answer
+    assert result.preview["rows"][0][0] == first
+
+
+def test_a_list_can_be_sorted_afterwards(ask):
+    ask("Which invoices are missing in ERP for 11 Aug 2026?")
+    assert "The lowest is INV-1013" in ask("lowest first").answer
+    assert "The highest is INV-1002" in ask("sort by amount").answer
+
+
+# --- Duplicated invoices ---------------------------------------------------------------------------------------------
+
+
+def test_a_duplicate_shows_both_erp_records_and_the_payment_id(ask):
+    result = ask("Show me INV-1012")
+    preview = result.preview
+    assert preview["columns"] == ["Field", "CRM", "ERP record 1", "ERP record 2", "Result"]
+    rows = {row[0]: row[1:] for row in preview["rows"]}
+    assert rows["Payment Id"] == ["PAY-APP-1012", "PAY-APP-1012", "PAY-APP-1012", "Matches"]
+    assert rows["Payment Gateway Transactions ID"] == ["-", "GW-1", "GW-2", "Different postings"]
+    assert rows["Created"][1:3] == ["11/08/2026 21:47", "11/08/2026 22:04"]
+    assert rows["Amount counted (excl. VAT)"] == ["45.00", "45.00", "45.00", "CRM 45.00, ERP 90.00, difference -45.00"]
+    # The page draws the same rows, and Excel has the same columns.
+    assert preview["facts"] == preview["rows"] and len(preview["fact_columns"]) == 5
+    book = _book(ask, result)
+    assert [cell.value for cell in book["Comparison"][2]] == preview["columns"]
+    assert "ERP 2: GW-2" in str([cell.value for row in book["Variance"].iter_rows() for cell in row])
+
+
+def test_a_crm_duplicate_shows_both_crm_records(ask):
+    preview = ask("Show me INV-1005").preview
+    assert preview["columns"] == ["Field", "CRM record 1", "CRM record 2", "ERP", "Result"]
+    assert next(row for row in preview["rows"] if row[0] == "Payment Id")[1:3] == ["PAY-1005-A", "PAY-1005-B"]
+
+
+def test_an_erp_payment_id_finds_the_invoice_and_both_postings(ask):
+    assert len(ask("Show PAY-APP-1012").preview["columns"]) == 5
+
+
+def test_duplicate_lists_and_the_daily_workbook_name_each_posting(ask):
+    listed = ask("Show the duplicates for 11 Aug 2026")
+    assert len(listed.preview["rows"]) == 2
+    assert "ERP 1: GW-1, 11/08/2026 21:47; ERP 2: GW-2, 11/08/2026 22:04" in listed.preview["rows"][0][-1]
+    daily = _book(ask, ask("Reconciliation summary for 11 Aug 2026"))
+    assert "ERP 2: GW-2" in str([cell.value for row in daily["Variance"].iter_rows() for cell in row])

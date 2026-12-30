@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 from calendar import monthrange
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 
 from services.i18n import t
 from services.reconciliation.models import Contribution, SourceRecord
@@ -33,6 +33,8 @@ _MONTH_NAMES = (
 )
 _ERP_ROWS = re.compile(r"\bERP \((\d+) rows\)")
 _CRM_ROWS = re.compile(r"\bCRM \((\d+) rows\)")
+_TIMESTAMP = re.compile(r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})")
+_ONE_DAY = re.compile(r"\d{1,2} [A-Z][a-z]{2} \d{4}")
 
 
 @dataclass
@@ -43,6 +45,9 @@ class LineView:
     crm: SourceRecord | None
     erp: SourceRecord | None
     kind: str = ""
+    # Every counted record of a duplicated invoice. Other lines have at most one on each side.
+    crm_rows: list[SourceRecord] = field(default_factory=list)
+    erp_rows: list[SourceRecord] = field(default_factory=list)
 
 
 @dataclass
@@ -108,12 +113,56 @@ def build_views(period: Period, lines: list[Contribution], tolerance: Decimal) -
             )
             view.crm = view.crm or crm
             view.erp = view.erp or erp
+            view.crm_rows += [crm] if crm else []
+            view.erp_rows += [erp] if erp else []
             continue
-        view = LineView(line, crm, erp, difference_type(line, tolerance))
+        view = LineView(line, crm, erp, difference_type(line, tolerance), [crm] if crm else [], [erp] if erp else [])
         if line.status == "duplicate":
             duplicates[line.invoice_number] = view
         views.append(view)
+    for view in duplicates.values():
+        view.crm_rows.sort(key=_posting_order)
+        view.erp_rows.sort(key=_posting_order)
+        view.crm = view.crm_rows[0] if view.crm_rows else view.crm
+        view.erp = view.erp_rows[0] if view.erp_rows else view.erp
     return views
+
+
+def _posting_order(record: SourceRecord) -> tuple[str, ...]:
+    day = record.business_date.isoformat() if record.business_date else ""
+    shown = record.display
+    return day, shown.get("created") or "", shown.get("payment_gateway_transactions_id") or shown.get("payment_id") or "", record.record_id
+
+
+def created_at(record: SourceRecord) -> str:
+    """When the record was created in the source, such as 26/12/2026 21:47."""
+    text = record.display.get("created") or ""
+    match = _TIMESTAMP.match(text)
+    return f"{match[3]}/{match[2]}/{match[1]} {match[4]}" if match else text
+
+
+def posting_details(view: LineView) -> str:
+    """The transaction ID and time of each posting, so two postings of one invoice can be told apart."""
+    parts = []
+    for name, rows in (("CRM", view.crm_rows), ("ERP", view.erp_rows)):
+        if len(rows) < 2:
+            continue
+        for number, record in enumerate(rows, start=1):
+            identity = record.display.get("payment_gateway_transactions_id") or record.display.get("payment_id") or ""
+            shown = ", ".join(part for part in (identity, created_at(record)) if part)
+            if shown:
+                parts.append(f"{name} {number}: {shown}")
+    return "; ".join(parts)
+
+
+def postings_by_record(views: list[LineView]) -> dict[str, str]:
+    """The posting details for the workbook, found by the record IDs of a merged line."""
+    found = {}
+    for view in views:
+        details = posting_details(view)
+        if details:
+            found.update({record_id: details for record_id in (view.line.crm_record_id, view.line.erp_record_id) if record_id})
+    return found
 
 
 def tally(views: list[LineView]) -> Tally:
@@ -274,7 +323,11 @@ def summary_brief(views: list[LineView], label: str, lang: str) -> str:
     )
 
 
-def summary_answer(views: list[LineView], period: Period, label: str, kind: str, lang: str, claimed: int | None = None) -> str:
+def summary_answer(
+    views: list[LineView], period: Period, label: str, kind: str, lang: str, claimed: int | None = None, quoted: str | None = None
+) -> str:
+    if kind == "variance":
+        return variance_answer(views, label, lang, quoted) + unchecked_note(period, lang)
     total = tally(views)
     types = tally_by_type(views)
     matched = types[MATCHED].count
@@ -326,21 +379,62 @@ def summary_answer(views: list[LineView], period: Period, label: str, kind: str,
         types=listed,
         excluded=format_count(len(period.excluded)),
     )
-    if kind == "variance":
-        text += " " + variance_reason(types, total, lang)
     return text + unchecked_note(period, lang)
 
 
-def variance_reason(types: dict[str, Tally], total: Tally, lang: str) -> str:
-    """Which difference types add up to the amount difference."""
-    parts = [
-        f"{type_label(kind, lang)} {aed(types[kind].difference)}"
-        for kind in shown_types(types)
-        if types[kind].difference
+def type_amounts(views: list[LineView]) -> dict[str, Decimal]:
+    """What each difference type adds to the amount difference, largest first. Together they equal the total."""
+    types = tally_by_type(views)
+    # Matched pairs may differ by a rounding amount within the tolerance.
+    amounts = {kind: types[kind].difference for kind in (*MAIN_TYPES, *EXTRA_TYPES, MATCHED) if types[kind].difference}
+    return dict(sorted(amounts.items(), key=lambda item: -item[1]))
+
+
+def variance_answer(views: list[LineView], label: str, lang: str, quoted: str | None = None) -> str:
+    """Only what the amount difference is made up of, one difference type on each line."""
+    total = tally(views).difference
+    types = tally_by_type(views)
+    amounts = type_amounts(views)
+    when = t("variance_on" if _ONE_DAY.fullmatch(label) else "variance_for", lang, label=label)
+    correction = ""
+    if quoted and not same_amount(quoted, total):
+        correction = t("not_quoted", lang, actual=aed(total), quoted=aed(abs(Decimal(quoted)))) + "\n\n"
+    if not amounts:
+        others = [kind for kind in shown_types(types) if types[kind].count]
+        note = t("variance_other", lang, types=type_list(types, others, lang)) if others else ""
+        return correction + t("variance_none", lang, when=when) + note
+    if total:
+        side = t("crm_higher" if total > 0 else "erp_higher", lang)
+        lead = t("variance_lead", lang, difference=aed(total), when=when, side=side)
+    else:
+        lead = t("variance_level", lang, when=when)
+    lines = [
+        t(
+            "variance_line",
+            lang,
+            label=t("type_rounding", lang) if kind == MATCHED else type_label(kind, lang),
+            items=counted(types[kind].count, "sale" if kind == NO_INVOICE else "invoice", lang),
+            amount=aed(amount) if amount > 0 else difference_text(amount, lang),
+        )
+        for kind, amount in amounts.items()
     ]
-    if not parts:
-        return t("variance_none", lang)
-    return t("variance_parts", lang, difference=aed(total.difference), parts=", ".join(parts))
+    return correction + "\n".join([lead, "", *lines, "", t("amounts_exclude_vat", lang)])
+
+
+def turn_amounts(views: list[LineView], kind: str) -> dict:
+    """The amounts a later question may quote back, such as "why 253.75?"."""
+    if not views or kind in {"rank", "compare_days", "count", "matched"}:
+        return {"difference": None, "parts": {}}
+    parts = type_amounts(views) if kind in {"summary", "variance", "by_type"} else {}
+    return {"difference": str(tally(views).difference), "parts": {name: str(amount) for name, amount in parts.items() if name != MATCHED}}
+
+
+def same_amount(quoted: str, actual: Decimal) -> bool:
+    """Compare a typed amount with a real one. The sign is ignored, and "253" is accepted for 253.75."""
+    typed, real = abs(Decimal(quoted)), abs(actual)
+    if "." in quoted:
+        return typed == real
+    return typed in {real.to_integral_value(ROUND_DOWN), real.to_integral_value(ROUND_HALF_UP)}
 
 
 def corrected(text: str, actual: int, claimed: int | None, lang: str) -> str:

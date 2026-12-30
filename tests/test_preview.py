@@ -48,7 +48,7 @@ def test_preview_blanks_clean_remarks_and_keeps_issues():
     assert any(line.remark == "Unit Price and Total Price differ" for line in summary.lines)
     assert summary.grand is not None and summary.grand.remark == ""
     assert clean.lines[0].remark == ""
-    matched = next(line for line in summary.lines if line.kind == "channel" and line.description == "Web")
+    matched = next(line for line in summary.lines if line.kind == "channel" and line.description == "Dubai - Web")
     assert matched.remark == ""
     assert matched.date_label == "15/Nov/2026"
     assert matched.as_row()[7] == "-"
@@ -101,6 +101,29 @@ def test_line_preview_returns_every_row():
     assert preview["rows"][0][-1] == ""
     assert preview["rows"][1][-1] == "Missing in ERP"
     assert lines[0].remark == "Matched"
+
+
+def test_summary_splits_each_channel_by_location():
+    result = _reconcile(
+        [
+            make_record("crm", DAY, "INV-1", location="Dubai", total="10.00"),
+            make_record("crm", DAY, "INV-2", location="Abu Dhabi", total="20.00"),
+            make_record("crm", DAY, "INV-3", location="Dubai", total="30.00"),
+        ],
+        [
+            make_record("erp", DAY, "INV-1", location="Dubai", total="10.00"),
+            make_record("erp", DAY, "INV-2", location="Sharjah", total="20.00"),
+            make_record("erp", DAY, "INV-4", location="Ajman", total="40.00"),
+        ],
+    )
+    summary = build_summary(result.lines)
+    channels = [(line.description, line.crm_count, line.erp_count) for line in summary.lines if line.kind == "channel"]
+    # A matched pair uses the CRM location. An ERP-only row uses its own.
+    assert channels == [("Abu Dhabi - Web", 1, 1), ("Ajman - Web", 0, 1), ("Dubai - Web", 2, 1)]
+    assert {line.channel for line in summary.lines if line.kind == "detail"} == {"Abu Dhabi - Web", "Ajman - Web", "Dubai - Web"}
+    assert summary.grand is not None
+    assert (summary.grand.crm_count, summary.grand.erp_count) == (3, 3)
+    assert summary.grand.crm_amount == Decimal("60.00")
 
 
 def test_summary_remark_names_a_shared_field_once():

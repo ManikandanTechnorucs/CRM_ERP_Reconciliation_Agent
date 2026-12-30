@@ -45,6 +45,7 @@ def _crm_atom(
 ) -> Contribution:
     description_key, description = _group_label(crm, "report_type")
     channel_key, channel = _group_label(crm, "channel")
+    location_key, location = _group_label(crm, "location")
     assert crm.business_date is not None
     return Contribution(
         status=status,
@@ -65,12 +66,15 @@ def _crm_atom(
         differences=differences,
         crm_record_id=crm.record_id,
         erp_record_id=erp.record_id if include_erp and erp is not None else None,
+        location_key=location_key,
+        location=location,
     )
 
 
 def _erp_atom(erp: SourceRecord, *, status: str, remark: str) -> Contribution:
     description_key, description = _group_label(erp, "report_type")
     channel_key, channel = _group_label(erp, "channel")
+    location_key, location = _group_label(erp, "location")
     assert erp.business_date is not None
     return Contribution(
         status=status,
@@ -87,6 +91,8 @@ def _erp_atom(erp: SourceRecord, *, status: str, remark: str) -> Contribution:
         remark=remark,
         erp_date=erp.business_date,
         erp_record_id=erp.record_id,
+        location_key=location_key,
+        location=location,
     )
 
 

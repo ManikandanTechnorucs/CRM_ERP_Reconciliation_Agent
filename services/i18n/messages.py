@@ -61,6 +61,36 @@ MESSAGES: dict[str, dict[Lang, str]] = {
         "en": "The Excel file for these results is ready.",
         "ar": "ملف Excel لهذه النتائج جاهز.",
     },
+    "export_ready_for": {
+        "en": "The Excel file for your last question (\"{question}\") is ready.",
+        "ar": "ملف Excel لسؤالك الأخير (\"{question}\") جاهز.",
+    },
+    "export_which": {
+        "en": "Sure, I can export {what} to Excel. Which dates would you like?",
+        "ar": "بالتأكيد، يمكنني تصدير {what} إلى Excel. ما التواريخ التي تريدها؟",
+    },
+    "export_yesterday": {"en": "• Yesterday ({date})", "ar": "• أمس ({date})"},
+    "export_last_week": {"en": "• Last week ({dates})", "ar": "• الأسبوع الماضي ({dates})"},
+    "export_exact": {"en": "• A particular date, for example {date}", "ar": "• تاريخ محدد، مثل {date}"},
+    "export_same": {"en": "• Same date as before ({dates})", "ar": "• نفس التاريخ ({dates})"},
+    "export_file_ready": {"en": " The Excel file is ready to download.", "ar": " ملف Excel جاهز للتنزيل."},
+    "export_other_date": {"en": " Would you like to try another date?", "ar": " هل تريد تجربة تاريخ آخر؟"},
+    "clarify_exact_date": {
+        "en": "Which date would you like? Type a date such as 15 Dec 2026, or a range such as 10 Dec to 15 Dec 2026.",
+        "ar": "ما التاريخ الذي تريده؟ اكتب تاريخاً مثل 15 ديسمبر 2026، أو فترة مثل 10 ديسمبر إلى 15 ديسمبر 2026.",
+    },
+    "export_what_missing_erp": {"en": "the invoices missing in ERP", "ar": "الفواتير المفقودة في ERP"},
+    "export_what_missing_crm": {"en": "the ERP entries that are not in CRM", "ar": "قيود ERP غير الموجودة في CRM"},
+    "export_what_duplicate": {"en": "the duplicate invoices", "ar": "الفواتير المكررة"},
+    "export_what_amount_difference": {"en": "the invoices with an amount difference", "ar": "الفواتير ذات فرق المبلغ"},
+    "export_what_no_invoice": {"en": "the CRM records without an invoice number", "ar": "سجلات CRM بدون رقم فاتورة"},
+    "export_what_matched": {"en": "the matched invoices", "ar": "الفواتير المطابقة"},
+    "export_what_matched_list": {"en": "the matched invoices", "ar": "الفواتير المطابقة"},
+    "export_what_differences": {"en": "the differences", "ar": "الاختلافات"},
+    "export_what_by_type": {"en": "the differences by type", "ar": "الاختلافات حسب النوع"},
+    "export_what_variance": {"en": "the difference breakdown", "ar": "تفاصيل الفرق"},
+    "export_what_summary": {"en": "the reconciliation report", "ar": "تقرير المطابقة"},
+    "export_what_list": {"en": "these transactions", "ar": "هذه المعاملات"},
     "no_records_for": {
         "en": "No CRM or ERP records were found for {label}.",
         "ar": "لم يُعثر على سجلات CRM أو ERP لـ {label}.",
@@ -294,16 +324,16 @@ MESSAGES: dict[str, dict[Lang, str]] = {
         "ar": "{label} {op} {value}",
     },
     "suggestion_yesterday_label": {
-        "en": "Yesterday's summary",
-        "ar": "ملخص الأمس",
+        "en": "Previous day summary",
+        "ar": "ملخص اليوم السابق",
     },
     "suggestion_yesterday_description": {
         "en": "Totals, matched and differences",
         "ar": "الإجماليات والمطابقات والاختلافات",
     },
     "suggestion_excel_label": {
-        "en": "Download yesterday's Excel",
-        "ar": "تنزيل ملف Excel للأمس",
+        "en": "Download previous day summary",
+        "ar": "تنزيل ملخص اليوم السابق",
     },
     "suggestion_excel_description": {
         "en": "Full report as an Excel file",
@@ -345,6 +375,7 @@ MESSAGES: dict[str, dict[Lang, str]] = {
     "type_duplicate_crm": {"en": "Duplicate in CRM", "ar": "مكرر في CRM"},
     "type_field": {"en": "Other field difference", "ar": "اختلاف في حقل آخر"},
     "type_cross_date": {"en": "Different date", "ar": "تاريخ مختلف"},
+    "type_rounding": {"en": "Rounding on matched invoices", "ar": "فروق التقريب في الفواتير المطابقة"},
     "type_total": {"en": "Total differences", "ar": "إجمالي الاختلافات"},
     # Counted nouns
     "noun_record_one": {"en": "record", "ar": "سجل"},
@@ -357,6 +388,8 @@ MESSAGES: dict[str, dict[Lang, str]] = {
     "noun_difference_many": {"en": "differences", "ar": "اختلاف"},
     "noun_invoice_one": {"en": "invoice", "ar": "فاتورة"},
     "noun_invoice_many": {"en": "invoices", "ar": "فاتورة"},
+    "noun_sale_one": {"en": "sale", "ar": "عملية بيع"},
+    "noun_sale_many": {"en": "sales", "ar": "عملية بيع"},
     "noun_erp_entry_one": {"en": "ERP entry", "ar": "قيد ERP"},
     "noun_erp_entry_many": {"en": "ERP entries", "ar": "قيد ERP"},
     "noun_crm_record_one": {"en": "CRM record", "ar": "سجل CRM"},
@@ -373,6 +406,7 @@ MESSAGES: dict[str, dict[Lang, str]] = {
     "fact_amount": {"en": "Amount (AED, excl. VAT)", "ar": "المبلغ (درهم، بدون ضريبة)"},
     "fact_match_rate": {"en": "Match rate", "ar": "نسبة المطابقة"},
     "fact_excluded": {"en": "Excluded ERP lines (not successful)", "ar": "أسطر ERP المستبعدة (غير ناجحة)"},
+    "fact_result": {"en": "Status/Remark", "ar": "الحالة/الملاحظة"},
     "fact_differences": {"en": "Differences", "ar": "الاختلافات"},
     "crm_higher": {"en": "CRM higher", "ar": "CRM أعلى"},
     "erp_higher": {"en": "ERP higher", "ar": "ERP أعلى"},
@@ -405,14 +439,27 @@ MESSAGES: dict[str, dict[Lang, str]] = {
         "en": "{label}: {n}. {types}.",
         "ar": "{label}: {n}. {types}.",
     },
-    "variance_parts": {
-        "en": "The {difference} difference (CRM minus ERP) is made up of: {parts}.",
-        "ar": "يتكون الفرق {difference} (CRM ناقص ERP) من: {parts}.",
+    "variance_lead": {
+        "en": "The {difference} difference {when} ({side}) is made up of:",
+        "ar": "يتكون الفرق {difference} {when} ({side}) من:",
     },
+    "variance_level": {
+        "en": "The CRM and ERP totals {when} are equal, because these differences cancel out:",
+        "ar": "إجمالي CRM وERP {when} متساويان، لأن هذه الاختلافات تلغي بعضها:",
+    },
+    "variance_line": {"en": "• {label}: {items}, {amount}", "ar": "• {label}: {items}، {amount}"},
     "variance_none": {
-        "en": "No difference type changes the total amount.",
-        "ar": "لا يوجد نوع اختلاف يغيّر إجمالي المبلغ.",
+        "en": "There is no amount difference between CRM and ERP {when}.",
+        "ar": "لا يوجد فرق في المبلغ بين CRM وERP {when}.",
     },
+    "variance_other": {
+        "en": " These differences do not change the amount: {types}.",
+        "ar": " هذه الاختلافات لا تغيّر المبلغ: {types}.",
+    },
+    "variance_on": {"en": "on {label}", "ar": "بتاريخ {label}"},
+    "variance_for": {"en": "for {label}", "ar": "لـ {label}"},
+    "amounts_exclude_vat": {"en": "Amounts exclude VAT.", "ar": "المبالغ بدون ضريبة القيمة المضافة."},
+    "not_quoted": {"en": "The difference is {actual}, not {quoted}.", "ar": "الفرق هو {actual} وليس {quoted}."},
     "excluded_note": {
         "en": "{items} not successful ({reasons}) excluded.",
         "ar": "تم استبعاد {items} غير ناجح ({reasons}).",
@@ -428,24 +475,44 @@ MESSAGES: dict[str, dict[Lang, str]] = {
     },
     "brief_list": {"en": "{label}: {items}, {amount}.", "ar": "{label}: {items}، {amount}."},
     "answer_missing_erp": {
-        "en": "{items} in CRM but missing in ERP for {scope}. CRM total {crm}.",
-        "ar": "{items} في CRM ومفقودة في ERP لـ {scope}. إجمالي CRM {crm}.",
+        "en": "{items} {be} missing in ERP for {scope}, total {crm}.",
+        "ar": "{items} مفقودة في ERP لـ {scope}، بإجمالي {crm}.",
     },
     "answer_missing_crm": {
-        "en": "{items} with no matching CRM invoice for {scope}. ERP total {erp}.",
-        "ar": "{items} بدون فاتورة CRM مطابقة لـ {scope}. إجمالي ERP {erp}.",
+        "en": "{items} {be} not in CRM for {scope}, total {erp}.",
+        "ar": "{items} غير موجودة في CRM لـ {scope}، بإجمالي {erp}.",
     },
     "answer_amount_difference": {
-        "en": "{items} with an amount difference for {scope}: CRM {crm}, ERP {erp}, difference {difference}. Amounts exclude VAT.",
+        "en": "{items} {have} an amount difference for {scope}: CRM {crm}, ERP {erp}, difference {difference}. Amounts exclude VAT.",
         "ar": "{items} بفرق في المبلغ لـ {scope}: CRM {crm}، ERP {erp}، الفرق {difference}. المبالغ بدون ضريبة القيمة المضافة.",
     },
     "answer_duplicate": {
-        "en": "{items} posted more than once for {scope}: CRM {crm}, ERP {erp}.",
+        "en": "{items} {was} posted more than once for {scope}: CRM {crm}, ERP {erp}.",
         "ar": "{items} مسجلة أكثر من مرة لـ {scope}: CRM {crm}، ERP {erp}.",
     },
     "answer_no_invoice": {
-        "en": "{items} without an invoice number for {scope}, {crm}. Without one, a record cannot be matched to ERP.",
+        "en": "{items} {have} no invoice number for {scope}, total {crm}. Without one, a record cannot be matched to ERP.",
         "ar": "{items} بدون رقم فاتورة لـ {scope}، {crm}. لا يمكن مطابقة السجل مع ERP بدون رقم الفاتورة.",
+    },
+    "verb_be_one": {"en": "is", "ar": ""},
+    "verb_be_many": {"en": "are", "ar": ""},
+    "verb_was_one": {"en": "was", "ar": ""},
+    "verb_was_many": {"en": "were", "ar": ""},
+    "verb_have_one": {"en": "has", "ar": ""},
+    "verb_have_many": {"en": "have", "ar": ""},
+    # The first row of a sorted list
+    "top_highest": {"en": "highest", "ar": "الأعلى"},
+    "top_lowest": {"en": "lowest", "ar": "الأدنى"},
+    "top_amount": {"en": "amount", "ar": "المبلغ"},
+    "top_difference": {"en": "difference", "ar": "الفرق"},
+    "top_one": {"en": " The {word} is {name} at {amount}.", "ar": " {word} هي {name} بمبلغ {amount}."},
+    "top_one_difference": {
+        "en": " The {word} difference is {amount}, on {name}.",
+        "ar": " الفرق {word} هو {amount} في {name}.",
+    },
+    "top_shared": {
+        "en": " The {word} {what} is {amount}, shared by {items}.",
+        "ar": " {what} {word} هو {amount}، وتشترك فيه {items}.",
     },
     "none_no_invoice": {
         "en": "No. Every CRM record has an invoice number for {scope}.",
@@ -663,6 +730,39 @@ MESSAGES: dict[str, dict[Lang, str]] = {
     "guard_pushback": {
         "en": "These figures come from the CRM and ERP records, so I can't change them.",
         "ar": "هذه الأرقام من سجلات CRM وERP، لذلك لا أستطيع تغييرها.",
+    },
+    # Follow-ups that point to an earlier answer
+    "memory_recall": {"en": "Your last {n} questions in this chat, with the answers given then:", "ar": "آخر {n} أسئلة في هذه المحادثة مع الإجابات المقدمة حينها:"},
+    "memory_recall_one": {"en": "Your question in this chat, with the answer given then:", "ar": "سؤالك في هذه المحادثة مع الإجابة المقدمة حينها:"},
+    "memory_recall_note": {
+        "en": "These are earlier answers and were not checked again. Ask any of them again for current figures.",
+        "ar": "هذه إجابات سابقة ولم يتم التحقق منها مجدداً. اطرح أي سؤال منها مرة أخرى للحصول على الأرقام الحالية.",
+    },
+    "memory_empty": {
+        "en": "There are no earlier answers in this chat yet. Which date should I check?",
+        "ar": "لا توجد إجابات سابقة في هذه المحادثة بعد. ما التاريخ الذي أراجعه؟",
+    },
+    "memory_which": {"en": "Which one do you mean: {options}?", "ar": "أي واحد تقصد: {options}؟"},
+    "memory_which_row": {"en": "Which invoice number do you mean?", "ar": "ما رقم الفاتورة الذي تقصده؟"},
+    "memory_no_list": {
+        "en": "I have not listed any invoices in the last answers. Which invoice number do you mean?",
+        "ar": "لم أعرض قائمة فواتير في الإجابات الأخيرة. ما رقم الفاتورة الذي تقصده؟",
+    },
+    "memory_out_of_range": {
+        "en": "The last list has {n} rows. Which one do you mean?",
+        "ar": "تحتوي القائمة الأخيرة على {n} صفوف. أي صف تقصد؟",
+    },
+    "memory_too_far": {
+        "en": "I can only go back to the first {n} rows of that list, or the last one. Which invoice number do you mean?",
+        "ar": "يمكنني الرجوع إلى أول {n} صفاً من القائمة أو الصف الأخير فقط. ما رقم الفاتورة الذي تقصده؟",
+    },
+    "memory_few_turns": {
+        "en": "I remember {n} questions in this chat. Which one do you mean?",
+        "ar": "أتذكر {n} أسئلة في هذه المحادثة. أي سؤال تقصد؟",
+    },
+    "memory_no_amount": {
+        "en": "I did not find {amount} in the last answers. Which date should I check?",
+        "ar": "لم أجد {amount} في الإجابات الأخيرة. ما التاريخ الذي أراجعه؟",
     },
     "guard_rerun": {"en": "If the source changed, say \"re-run\".", "ar": "إذا تغيّر المصدر، اكتب \"أعد التشغيل\"."},
     "guard_which": {

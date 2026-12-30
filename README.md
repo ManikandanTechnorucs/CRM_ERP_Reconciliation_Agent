@@ -85,12 +85,12 @@ On Azure App Service, use `startup.sh` and one worker so the scheduler cannot ru
 - `GET /api/suggestions`
 - `POST /api/chat` with `{ "message": "...", "session_id": "..." }`
 - `GET /api/reports/yesterday?lang=en` returns `download_url`, or a `message` when there is no data
-- `GET /api/reports/{report_id}/download`
+- `GET /api/reports/{report_id}/download` names the file `CRM-ERP-Reconciliation-<report dates>-<download date and time>.xlsx`, for example `CRM-ERP-Reconciliation-26 Dec 2026-29 Dec 2026 11.39 PM.xlsx`. The time is in `BUSINESS_TIMEZONE`.
 
 ## Welcome cards
 
-- **Yesterday's summary** asks for yesterday's report in the chat.
-- **Download yesterday's Excel** downloads the full workbook and leaves the welcome screen open.
+- **Previous day summary** asks for yesterday's report in the chat.
+- **Download previous day summary** downloads the full workbook and leaves the welcome screen open.
 
 Both use the latest stored report for yesterday when one exists, and otherwise build it.
 

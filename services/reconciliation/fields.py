@@ -208,7 +208,8 @@ def values_for(normalized: dict[str, str], field_name: str) -> list[str]:
     elif field_name == "vat":
         keys = ("vat", "vat_amount")
     elif field_name == "payment_id":
-        keys = ("payment_id",)
+        # The ERP keeps the CRM payment ID in "CRM Payment reference".
+        keys = ("payment_id", "crm_payment_reference")
     elif field_name == "superapp_payment_number":
         keys = ("superapp_payment_number", "payment_reference_id", "crm_payment_reference")
     else:

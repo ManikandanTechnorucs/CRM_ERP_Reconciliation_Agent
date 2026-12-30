@@ -40,6 +40,15 @@ def decode_report_id(report_id: str) -> str:
     return path
 
 
+def _location(prefix: str, report_date: date | None, generated_at: datetime, period: tuple[date, date] | None) -> str:
+    """The stored path without its extension. The dates in it give the download its name."""
+    stamp = generated_at.strftime("%Y%m%d-%H%M%S")
+    if report_date is not None:
+        return f"{prefix}/history/{report_date:%Y/%m/%d}/reconciliation-summary-{report_date:%Y%m%d}-{stamp}"
+    dates = f"-{period[0]:%Y%m%d}-{period[1]:%Y%m%d}" if period else ""
+    return f"{prefix}/custom/{generated_at:%Y/%m/%d}/custom-{stamp}{dates}"
+
+
 class MemoryReportStorage:
     def __init__(self, prefix: str = "reports") -> None:
         self.prefix = prefix.strip("/") or "reports"
@@ -55,16 +64,11 @@ class MemoryReportStorage:
         source: str,
         preview: dict,
         scheduled: bool,
+        period: tuple[date, date] | None = None,
     ) -> StoredReport:
-        stamp = generated_at.strftime("%Y%m%d-%H%M%S")
-        if report_date is not None:
-            folder = f"{self.prefix}/history/{report_date:%Y/%m/%d}"
-            stem = f"reconciliation-summary-{report_date:%Y%m%d}-{stamp}"
-        else:
-            folder = f"{self.prefix}/custom/{generated_at:%Y/%m/%d}"
-            stem = f"custom-{stamp}"
-        xlsx_path = f"{folder}/{stem}.xlsx"
-        json_path = f"{folder}/{stem}.json"
+        location = _location(self.prefix, report_date, generated_at, period)
+        xlsx_path = f"{location}.xlsx"
+        json_path = f"{location}.json"
         meta = {
             "report_id": encode_report_id(xlsx_path),
             "xlsx_path": xlsx_path,
@@ -144,16 +148,11 @@ class BlobReportStorage:
         source: str,
         preview: dict,
         scheduled: bool,
+        period: tuple[date, date] | None = None,
     ) -> StoredReport:
-        stamp = generated_at.strftime("%Y%m%d-%H%M%S")
-        if report_date is not None:
-            folder = f"{self.prefix}/history/{report_date:%Y/%m/%d}"
-            stem = f"reconciliation-summary-{report_date:%Y%m%d}-{stamp}"
-        else:
-            folder = f"{self.prefix}/custom/{generated_at:%Y/%m/%d}"
-            stem = f"custom-{stamp}"
-        xlsx_path = f"{folder}/{stem}.xlsx"
-        json_path = f"{folder}/{stem}.json"
+        location = _location(self.prefix, report_date, generated_at, period)
+        xlsx_path = f"{location}.xlsx"
+        json_path = f"{location}.json"
         meta = {
             "report_id": encode_report_id(xlsx_path),
             "xlsx_path": xlsx_path,
@@ -181,6 +180,7 @@ class BlobReportStorage:
                 source=source,
                 preview=preview,
                 scheduled=scheduled,
+                period=period,
             )
         return _from_payload(meta)
 

@@ -258,8 +258,13 @@ def _field_differs(view: LineView, field_name: str, tolerance: Decimal) -> bool:
         return True
     if view.crm is None or view.erp is None:
         return False
-    left = (values_for(view.crm.normalized, field_name) or [""])[0]
-    right = (values_for(view.erp.normalized, field_name) or [""])[0]
+    pairs = [(crm, erp) for crm in view.crm_rows or [view.crm] for erp in view.erp_rows or [view.erp]]
+    return any(_records_differ(crm, erp, field_name, tolerance) for crm, erp in pairs)
+
+
+def _records_differ(crm: SourceRecord, erp: SourceRecord, field_name: str, tolerance: Decimal) -> bool:
+    left = (values_for(crm.normalized, field_name) or [""])[0]
+    right = (values_for(erp.normalized, field_name) or [""])[0]
     if field_name not in _OFFICIAL_FIELDS and (left == "" or right == ""):
         return False
     if field_name in MONEY_FIELDS and left != "" and right != "":
@@ -336,6 +341,25 @@ def _named(views: list[LineView], ask: _Ask) -> str:
     return t(key, ask.lang, items=items)
 
 
+def _in_order(items: list, ask: _Ask, size) -> list:
+    """Highest or lowest first when the question asked for it. Equal amounts keep their usual order."""
+    if not ask.intent.extras.get("top"):
+        return items
+    return sorted(items, key=size, reverse=not ask.intent.extras.get("ascending"))
+
+
+def _top_note(ask: _Ask, sizes: list[tuple[str, Decimal]], noun: str, *, difference: bool = False) -> str:
+    """Name the first row of a sorted list, or every row that shares its amount."""
+    amount = sizes[0][1]
+    names = [name for name, value in sizes if value == amount]
+    word = t("top_lowest" if ask.intent.extras.get("ascending") else "top_highest", ask.lang)
+    what = t("top_difference" if difference else "top_amount", ask.lang)
+    if len(names) == 1:
+        return t("top_one_difference" if difference else "top_one", ask.lang, word=word, name=names[0], amount=aed(amount))
+    listed = f" ({', '.join(names)})" if len(names) <= _NAMED_LIMIT else ""
+    return t("top_shared", ask.lang, word=word, what=what, amount=aed(amount), items=counted(len(names), noun, ask.lang) + listed)
+
+
 def _span_note(ask: _Ask) -> str:
     """An undated search says which dates its rows cover."""
     if ask.intent.date_from or not ask.views:
@@ -389,13 +413,56 @@ def _list_table(views: list[LineView], ask: _Ask, title: str) -> dict:
 def _remark(view: LineView, lang: str) -> str:
     if view.kind in {fig.DUPLICATE_ERP, fig.DUPLICATE_CRM}:
         side = "erp" if view.kind == fig.DUPLICATE_ERP else "crm"
-        return f"{fig.type_label(view.kind, lang)} ({fig.posted_times(view.line, side)})"
+        details = fig.posting_details(view)
+        return f"{fig.type_label(view.kind, lang)} ({fig.posted_times(view.line, side)})" + (f". {details}" if details else "")
     text = display_remark(view.line.remark)
     status = _STATUS_LABEL.get(view.line.status, "")
     return "" if text.casefold() == status.casefold() else text
 
 
+def _record_columns(name: str, records: list[SourceRecord]) -> list[str]:
+    return [name] if len(records) < 2 else [f"{name} record {number}" for number in range(1, len(records) + 1)]
+
+
+def _posting_table(view: LineView, tolerance: Decimal) -> dict:
+    """Every record of a duplicated invoice in its own column, with the total that is counted."""
+    crm_rows, erp_rows = view.crm_rows, view.erp_rows
+    rows = []
+
+    def add(label: str, left: list[str], right: list[str], differs: bool) -> None:
+        if not any(left) and not any(right):
+            return
+        result = "Only in CRM" if not any(right) else "Only in ERP" if not any(left) else "Differs" if differs else "Matches"
+        rows.append([label, *(value or "-" for value in left or [""]), *(value or "-" for value in right or [""]), result])
+
+    for field_name, label, _kind in QUESTION_COMPARE_FIELDS:
+        left, right = [_side(row, field_name) for row in crm_rows], [_side(row, field_name) for row in erp_rows]
+        gaps = any(left) and any(right) and not all([*left, *right])
+        add(label, left, right, gaps or _field_differs(view, field_name, tolerance))
+        if field_name == "customer":
+            dates = [[format_business_date(row.business_date) for row in side] for side in (crm_rows, erp_rows)]
+            add("Date", *dates, len({value for side in dates for value in side}) > 1)
+    # These tell the postings of one side apart. The other side has no such field.
+    for label, read in (
+        ("Payment Gateway Transactions ID", lambda row: _side(row, "payment_gateway_transactions_id")),
+        ("Created", fig.created_at),
+    ):
+        left, right = [read(row) for row in crm_rows], [read(row) for row in erp_rows]
+        values = [value for value in [*left, *right] if value]
+        if values:
+            result = "Different postings" if len(set(values)) > 1 else "Same value"
+            rows.append([label, *(value or "-" for value in left or [""]), *(value or "-" for value in right or [""]), result])
+    amounts = [[format_money(amount_excluding_vat(row)) for row in side] for side in (crm_rows, erp_rows)]
+    line = view.line
+    counted_total = f"CRM {format_money(line.crm_amount)}, ERP {format_money(line.erp_amount)}, difference {format_money(line.amount_variance)}"
+    rows.append(["Amount counted (excl. VAT)", *(amounts[0] or ["-"]), *(amounts[1] or ["-"]), counted_total])
+    columns = ["Field", *_record_columns("CRM", crm_rows), *_record_columns("ERP", erp_rows), "Result"]
+    return {"title": f"Invoice {_invoice(view)}", "columns": columns, "rows": rows}
+
+
 def _comparison_table(view: LineView, tolerance: Decimal) -> dict:
+    if len(view.crm_rows) > 1 or len(view.erp_rows) > 1:
+        return _posting_table(view, tolerance)
     rows = []
 
     def add(label: str, left: str, right: str, differs: bool) -> None:
@@ -477,11 +544,15 @@ def _difference_list(ask: _Ask) -> _Result:
     chosen = [view for view in ask.views if _keep(view, intent, ask.config.tolerance)]
     if not chosen:
         return _nothing(ask)
-    if intent.extras.get("top"):
-        chosen.sort(key=lambda view: abs(view.line.amount_variance), reverse=True)
-    else:
-        order = {kind: index for index, kind in enumerate((*fig.MAIN_TYPES, *fig.EXTRA_TYPES))}
-        chosen.sort(key=lambda view: (order.get(view.kind, 99), view.line.group_date, _name(view)))
+    order = {kind: index for index, kind in enumerate((*fig.MAIN_TYPES, *fig.EXTRA_TYPES))}
+    chosen.sort(key=lambda view: (order.get(view.kind, 99), view.line.group_date, _name(view)))
+    # Without any amount difference, such as for channel differences, the transaction amount decides.
+    by_difference = any(view.line.amount_variance for view in chosen)
+
+    def size(view: LineView) -> Decimal:
+        return abs(view.line.amount_variance) if by_difference else max(view.line.crm_amount, view.line.erp_amount)
+
+    chosen = _in_order(chosen, ask, size)
     total = fig.tally(chosen)
     amounts = {"crm": aed(total.crm_amount), "erp": aed(total.erp_amount), "difference": difference_text(total.difference, lang)}
     keys = {
@@ -493,7 +564,9 @@ def _difference_list(ask: _Ask) -> _Result:
     }
     if ask.kind in keys:
         key, noun = keys[ask.kind]
-        lead = t(key, lang, items=counted(len(chosen), noun, lang), scope=scope, **amounts)
+        form = "one" if len(chosen) == 1 else "many"
+        verbs = {verb: t(f"verb_{verb}_{form}", lang) for verb in ("be", "was", "have")}
+        lead = t(key, lang, items=counted(len(chosen), noun, lang), scope=scope, **amounts, **verbs)
     elif ask.kind == "field_difference":
         names = ", ".join(label_for(name) for name in intent.difference_fields)
         lead = t(
@@ -507,8 +580,10 @@ def _difference_list(ask: _Ask) -> _Result:
             "answer_differences", lang, items=counted(len(chosen), "difference", lang), scope=scope,
             types=fig.type_list(types, present, lang), difference=amounts["difference"],
         )
-    if intent.extras.get("top"):
-        named = t("named_items", lang, items=f"{_name(chosen[0])} ({_describe(chosen[0])}, {_amounts(chosen[0])})")
+    if intent.extras.get("top") and len(chosen) > 1:
+        one_sided = all(view.kind in {fig.MISSING_ERP, fig.MISSING_CRM, fig.NO_INVOICE} for view in chosen)
+        noun = keys.get(ask.kind, ("", "invoice"))[1]
+        named = _top_note(ask, [(_name(view), size(view)) for view in chosen], noun, difference=by_difference and not one_sided)
     else:
         named = _named(chosen, ask)
     answer = fig.corrected(lead, len(chosen), intent.extras.get("claimed"), lang) + named + ask.cause
@@ -525,6 +600,12 @@ def _transactions(ask: _Ask) -> _Result:
     if not chosen:
         return _nothing(ask)
     lang = ask.lang
+
+    def size(view: LineView) -> Decimal:
+        return max(view.line.crm_amount, view.line.erp_amount)
+
+    chosen = _in_order(chosen, ask, size)
+    top = ask.intent.extras.get("top") and len(chosen) > 1
     total = fig.tally(chosen)
     lead = t(
         "list_totals", lang, scope=ask.scope, crm_enquiries=format_count(total.crm_count), crm_amount=aed(total.crm_amount),
@@ -533,6 +614,8 @@ def _transactions(ask: _Ask) -> _Result:
     types = fig.tally_by_type(chosen)
     present = [kind for kind in (fig.MATCHED, *fig.MAIN_TYPES, *fig.EXTRA_TYPES) if types[kind].count]
     answer = f"{lead} {fig.type_list(types, present, lang)}." + _span_note(ask)
+    if top:
+        answer += _top_note(ask, [(_name(view), size(view)) for view in chosen], "transaction")
     table = _list_table(chosen, ask, "Transactions")
     facts = [fig.count_fact(total, lang), fig.amount_fact(total, lang), *(fig.type_fact(kind, types[kind], lang) for kind in present)]
     return _Result(answer, _preview(table, ask, chosen, facts=facts), lead, chosen, table={**table, "sheet": "Transactions"})
@@ -596,6 +679,10 @@ def _lookup(ask: _Ask) -> _Result:
     table = _comparison_table(view, ask.config.tolerance)
     preview = _preview(table, ask, [view], show_rows=False)
     preview["focus"] = intent.category or "lookup"
+    if len(table["columns"]) > 4:
+        # The page draws these as one table with a column for each record.
+        preview["facts"] = table["rows"]
+        preview["fact_columns"] = [t("fact_metric", lang), *table["columns"][1:-1], t("fact_result", lang)]
     return _Result(text + ask.cause, preview, text, [view], table={**table, "sheet": "Comparison"}, with_variance=view.kind != fig.MATCHED)
 
 
@@ -623,7 +710,7 @@ def _identify(ask: _Ask) -> _Result:
 
 
 def _excluded(ask: _Ask) -> _Result:
-    rows, lang = ask.period.excluded, ask.lang
+    rows, lang = _in_order(ask.period.excluded, ask, amount_excluding_vat), ask.lang
     if not rows:
         return _Result(t("none_excluded", lang, scope=ask.scope))
     lead = t("answer_excluded", lang, items=counted(len(rows), "erp_line", lang), scope=ask.scope, reasons=fig.excluded_reasons(ask.period))
@@ -633,7 +720,13 @@ def _excluded(ask: _Ask) -> _Result:
         "rows": [[*_erp_cells(row), erp_status(row)] for row in rows],
     }
     preview = _preview(table, ask, [])
-    return _Result(lead, preview, lead, table={**table, "sheet": "Excluded ERP lines"}, with_variance=False)
+    return _Result(lead + _top_rows(ask, rows), preview, lead, table={**table, "sheet": "Excluded ERP lines"}, with_variance=False)
+
+
+def _top_rows(ask: _Ask, rows: list[SourceRecord]) -> str:
+    if not ask.intent.extras.get("top") or len(rows) < 2:
+        return ""
+    return _top_note(ask, [(row.invoice_display or row.invoice_number, amount_excluding_vat(row)) for row in rows], "erp_line")
 
 
 def _erp_cells(row: SourceRecord) -> list[str]:
@@ -648,7 +741,7 @@ def _erp_cells(row: SourceRecord) -> list[str]:
 
 
 def _blank_channel(ask: _Ask) -> _Result:
-    rows, lang = ask.period.blank_channel, ask.lang
+    rows, lang = _in_order(ask.period.blank_channel, ask, amount_excluding_vat), ask.lang
     if not rows:
         return _Result(t("none_blank_channel", lang, scope=ask.scope))
     institutions = {str(value).strip() for row in rows for name, value in row.raw.items() if "institution" in str(name).lower() and str(value or "").strip()}
@@ -660,7 +753,7 @@ def _blank_channel(ask: _Ask) -> _Result:
         "columns": ["Invoice", "Date", "Customer", "Report Type", "Channel taken from CRM", "ERP Amount"],
         "rows": [[*_erp_cells(row)[:4], used.get(row.record_id) or "-", _erp_cells(row)[5]] for row in rows],
     }
-    return _Result(lead, _preview(table, ask, []), lead, table={**table, "sheet": "Blank channel lines"}, with_variance=False)
+    return _Result(lead + _top_rows(ask, rows), _preview(table, ask, []), lead, table={**table, "sheet": "Blank channel lines"}, with_variance=False)
 
 
 # --- Groups and rankings ---------------------------------------------------------------------------------------------
@@ -808,14 +901,20 @@ def _totals_answer(ask: _Ask) -> _Result:
     if not ask.views:
         return _nothing(ask)
     lang, kind = ask.lang, ask.kind
-    answer = fig.summary_answer(ask.views, ask.period, ask.scope, kind, lang, ask.intent.extras.get("claimed"))
+    answer = fig.summary_answer(ask.views, ask.period, ask.scope, kind, lang, ask.intent.extras.get("claimed"), ask.intent.extras.get("quoted"))
     summary = summary_preview(build_summary([view.line for view in ask.views]), [view.line for view in ask.views])
     preview = _preview(summary, ask, ask.views, facts=fig.summary_facts(ask.views, ask.period, kind, lang), show_rows=False)
     preview["totals"] = summary["totals"]
     return _Result(answer + ask.cause, preview, fig.summary_brief(ask.views, ask.scope, lang), ask.views, with_summary=True)
 
 
+def _signed(text: str, value: int | Decimal) -> str:
+    """A change with its direction: +5 is a rise, -5 is a fall."""
+    return f"+{text}" if value > 0 else text
+
+
 def _compare_days(first: _Ask, second: _Ask) -> _Result:
+    """`first` is the earlier day. Change is the later day minus the earlier day."""
     lang = first.lang
     days = (first, second)
     empty = [ask for ask in days if not ask.views]
@@ -836,10 +935,12 @@ def _compare_days(first: _Ask, second: _Ask) -> _Result:
     )
 
     def count_row(label: str, values: list[int]) -> list[str]:
-        return [label, format_count(values[0]), format_count(values[1]), format_count(values[1] - values[0])]
+        change = values[1] - values[0]
+        return [label, format_count(values[0]), format_count(values[1]), _signed(format_count(change), change)]
 
     def money_row(label: str, values: list[Decimal]) -> list[str]:
-        return [label, format_money(values[0]), format_money(values[1]), format_money(values[1] - values[0])]
+        change = values[1] - values[0]
+        return [label, format_money(values[0]), format_money(values[1]), _signed(format_money(change), change)]
 
     count_label, amount_label = t("fact_transactions", lang), t("fact_amount", lang)
     rows = [
@@ -861,6 +962,17 @@ def _compare_days(first: _Ask, second: _Ask) -> _Result:
 
 
 # --- Entry point -----------------------------------------------------------------------------------------------------
+
+
+def _listed(result: _Result) -> list[str]:
+    """The invoice, or the application without one, on each row in the order shown."""
+    table = (result.preview and result.table) or result.preview or {}
+    if not table.get("columns") or table["columns"][0] != "Invoice":
+        return []
+    names = [str(row[0]) for row in table["rows"]]
+    if len(names) == len(result.views):
+        names = [f"application:{_name(view)}" if name == "-" else name for name, view in zip(names, result.views)]
+    return names
 
 
 def _infer_kind(intent: QueryIntent) -> str:
@@ -916,12 +1028,14 @@ def execute_query(
             "preview": result.preview,
             "source": source,
             "report_id": report_id,
+            "listed": _listed(result),
+            **fig.turn_amounts(result.views, intent.question_kind),
             "invoice_numbers": list(dict.fromkeys(_invoice(view) for view in result.views if _invoice(view))),
         }
 
     if intent.compare_from and intent.compare_to:
         asks = []
-        for day in (intent.compare_from, intent.compare_to):
+        for day in sorted((intent.compare_from, intent.compare_to)):
             period = load_period(reader, store, config, day, day, today)
             if not period.has_data:
                 return reply(_Result(no_data_text(reader, long_date(day), lang)), period.source)
@@ -950,27 +1064,25 @@ def execute_query(
 def _persist(reports, store, config, ask: _Ask, result: _Result, generated_at: datetime) -> str:
     intent, period = ask.intent, ask.period
     lines = [view.line for view in result.views]
-    if intent.date_from and intent.date_to:
-        label = date_label(intent.date_from, intent.date_to)
-    elif lines:
-        dates = [line.group_date for line in lines]
-        label = date_label(min(dates), max(dates))
-    else:
-        label = "Selected transactions"
+    dates = [intent.date_from, intent.date_to] if intent.date_from and intent.date_to else [line.group_date for line in lines]
+    covered = (min(dates), max(dates)) if dates else None
+    label = date_label(*covered) if covered else "Selected transactions"
     content = build_workbook(
         build_summary(lines),
         lines,
         subtitle=workbook_subtitle(source=period.source, timezone_name=config.business_timezone, generated_at=generated_at, date_label=label),
-        run_info=[("Report dates", label), ("CRM rows loaded", str(len(period.crm))), ("ERP rows loaded", str(len(period.erp)))],
+        run_info=[("Report dates", label)],
         table=result.table,
         include_summary=result.with_summary,
         include_variance=result.with_variance,
         expand=not result.with_summary,
         people=people_by_record([*period.crm, *period.erp, *period.no_invoice]),
+        postings=fig.postings_by_record(result.views),
     )
     # Only the plain daily report is stored under its date, so a filtered answer can never replace it.
     stored = reports.save(
-        content, report_date=None, generated_at=generated_at, answer=result.answer, source=period.source, preview=result.preview, scheduled=False
+        content, report_date=None, generated_at=generated_at, answer=result.answer, source=period.source, preview=result.preview, scheduled=False,
+        period=covered,
     )
     try:
         store.write_audit(_audit_rows(lines))

@@ -28,6 +28,7 @@ operations:
 - out_of_scope
 
 When previous_question is present, a short follow-up such as "which invoices have differences", "compare the invoices", "show only mismatched records", "explain the financial differences", or "export these results" keeps that date range and those filters. Set use_context to true. Set inherit_invoices to true only when the user refers to the current result set ("these", "those", "the invoices", "only mismatched").
+recent_questions holds up to five earlier questions with their plans, oldest first. Use it only to find the date or filter an earlier question used. The last one is previous_question.
 A new date, customer, invoice, channel, or other named field replaces the old scope. Do not stack it onto the previous filters.
 
 JSON keys:

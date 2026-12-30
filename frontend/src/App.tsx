@@ -12,6 +12,8 @@ import {
 import { applyDocumentLang, formatPage, loadLang, saveLang, t, type Lang } from "./i18n";
 import { ReportSummary } from "./ReportSummary";
 import logo from "./assets/logo.png";
+import logoIcon from "./assets/logo_icon.png";
+import moreIcon from "./assets/more.png";
 
 // Set true to restore the AI response datatable.
 const SHOW_PREVIEW_DATATABLE = false;
@@ -42,6 +44,107 @@ function AssistantAvatar() {
           }}
         />
       </span>
+    </div>
+  );
+}
+
+function NewChatIcon() {
+  return (
+    <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M12 7v6M9 10h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+const LANGUAGES: { value: Lang; label: string }[] = [
+  { value: "en", label: "English" },
+  { value: "ar", label: "العربية" },
+];
+
+/** New chat and language, for screens too narrow to show them in the header. */
+function MoreMenu({
+  lang,
+  canStartNewChat,
+  onNewChat,
+  onChangeLang,
+}: {
+  lang: Lang;
+  canStartNewChat: boolean;
+  onNewChat: () => void;
+  onChangeLang: (next: Lang) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const strings = t(lang);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  function choose(action: () => void) {
+    setOpen(false);
+    action();
+  }
+
+  const itemClass =
+    "flex min-h-[44px] w-full items-center gap-2.5 px-4 text-start text-sm font-medium text-white transition enabled:hover:bg-[#2A2A2A] focus-visible:bg-[#2A2A2A] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-45";
+
+  return (
+    <div ref={rootRef} className="relative sm:hidden">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        aria-label={strings.moreOptions}
+        aria-expanded={open}
+        className="flex h-10 w-9 items-center justify-center rounded-full transition hover:bg-[#242424] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#F5C400]"
+      >
+        <img src={moreIcon} alt="" className="h-5 w-5 invert" />
+      </button>
+      {open && (
+        <div className="absolute end-0 top-full z-20 mt-2 w-52 overflow-hidden rounded-2xl border border-white/10 bg-[#1A1A1A] py-1.5 shadow-xl">
+          <button type="button" disabled={!canStartNewChat} onClick={() => choose(onNewChat)} className={itemClass}>
+            <NewChatIcon />
+            {strings.newChat}
+          </button>
+          <div role="group" aria-label={strings.language} className="mt-1.5 border-t border-white/10 pt-1.5">
+            <p className="px-4 py-1.5 text-xs text-[#A3A3A3]">{strings.language}</p>
+            {LANGUAGES.map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                lang={item.value}
+                aria-pressed={lang === item.value}
+                onClick={() => choose(() => onChangeLang(item.value))}
+                className={itemClass}
+              >
+                <span className={`flex-1 ${lang === item.value ? "text-[#F5C400]" : ""}`}>{item.label}</span>
+                {lang === item.value && (
+                  <svg className="h-4 w-4 shrink-0 text-[#F5C400]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -216,12 +319,14 @@ export default function App() {
     }
   }
 
-  async function ask(text: string) {
+  async function ask(text: string, showQuestion = true) {
     const message = text.trim();
     if (!message || busy) return;
     setError("");
     setDraft("");
-    setMessages((current) => [...current, { id: crypto.randomUUID(), role: "user", text: message }]);
+    if (showQuestion) {
+      setMessages((current) => [...current, { id: crypto.randomUUID(), role: "user", text: message }]);
+    }
     setBusy(true);
     try {
       const response = await sendMessage(sessionId, message, lang);
@@ -237,20 +342,15 @@ export default function App() {
     }
   }
 
-  const showWelcome = messages.length === 0;
+  const showWelcome = messages.length === 0 && !busy;
 
   return (
     <div className="flex h-screen flex-col bg-mist text-ink">
       <header className="h-[68px] shrink-0 bg-black">
         <div className="flex h-full items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-            <div className="h-8 w-8 shrink-0 overflow-hidden sm:h-9 sm:w-auto">
-              <img
-                src={logo}
-                alt=""
-                className="h-8 w-auto max-w-none object-contain object-left invert sm:h-9"
-              />
-            </div>
+            <img src={logoIcon} alt="" className="h-6 w-auto shrink-0 invert sm:hidden" />
+            <img src={logo} alt="" className="hidden h-9 w-auto max-w-none shrink-0 invert sm:block" />
             <div className="min-w-0">
               <h1 className="truncate text-sm font-semibold text-[#F5C400] sm:text-base">{strings.title}</h1>
               <p className="hidden truncate text-xs text-[#A3A3A3] sm:block">{strings.subtitle}</p>
@@ -273,15 +373,12 @@ export default function App() {
               onClick={startNewChat}
               disabled={messages.length === 0}
               aria-label={strings.newChat}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#1A1A1A] px-2.5 py-1.5 text-xs font-medium text-white transition hover:border-white/25 hover:bg-[#242424] disabled:cursor-not-allowed disabled:opacity-45 sm:px-3"
+              className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-[#1A1A1A] px-3 py-1.5 text-xs font-medium text-white transition hover:border-white/25 hover:bg-[#242424] disabled:cursor-not-allowed disabled:opacity-45 sm:inline-flex"
             >
-              <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                <path d="M12 7v6M9 10h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-              </svg>
-              <span className="hidden sm:inline">{strings.newChat}</span>
+              <NewChatIcon />
+              <span>{strings.newChat}</span>
             </button>
-            <div role="group" aria-label="Language" className="inline-flex items-center gap-1 text-[11px] font-semibold">
+            <div role="group" aria-label={strings.language} className="hidden items-center gap-1 text-[11px] font-semibold sm:inline-flex">
               <button
                 type="button"
                 onClick={() => changeLang("en")}
@@ -305,13 +402,14 @@ export default function App() {
                 AR
               </button>
             </div>
+            <MoreMenu lang={lang} canStartNewChat={messages.length > 0} onNewChat={startNewChat} onChangeLang={changeLang} />
           </div>
         </div>
       </header>
 
       <main ref={threadRef} className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 overflow-y-auto px-4 py-6">
         {showWelcome && (
-          <section className="relative mx-auto mt-[6vh] w-full max-w-[540px]">
+          <section className="relative mx-auto mt-[6vh] w-full max-w-[640px]">
             <h2 className="text-center text-2xl font-bold leading-tight tracking-tight sm:text-[2rem]">{strings.welcomeTitle}</h2>
             <p className="mb-5 mt-2 text-center text-sm leading-6 text-ink/70">{strings.welcomeBody}</p>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -323,7 +421,7 @@ export default function App() {
                     item={item}
                     disabled={preparing}
                     busyLabel={preparing ? strings.preparingExcel : undefined}
-                    onSelect={() => void (item.action === "download" ? downloadYesterday() : ask(item.query))}
+                    onSelect={() => void (item.action === "download" ? downloadYesterday() : ask(item.query, false))}
                   />
                 );
               })}

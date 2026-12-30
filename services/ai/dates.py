@@ -57,7 +57,7 @@ _RELATIVE_DAYS = re.compile(r"\bday before yesterday\b|\byesterday\b|\btoday\b|(
 _RELATIVE = re.compile(
     r"\bday before yesterday(?:'?s)?\b|\byesterday(?:'?s)?\b|\btoday(?:'?s)?\b|"
     r"\b(?:last|previous|past|latest)\s+(?:7|seven)(?:\s+days?)?(?:'s)?\b|"
-    r"\b(?:last|previous|past|this|current)\s+(?:week|month|quarter)(?:'?s)?\b|"
+    r"\b(?:last|previous|past|this|current)\s*(?:week|month|quarter)(?:'?s)?\b|"
     r"أول أمس|أمس|اليوم|هذا الأسبوع|الأسبوع الماضي|هذا الشهر|الشهر الماضي",
     re.IGNORECASE,
 )

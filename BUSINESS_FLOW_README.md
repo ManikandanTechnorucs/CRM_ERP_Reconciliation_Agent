@@ -50,7 +50,7 @@ An ERP row that belongs to a CRM invoice on another day is reported on that CRM 
 
 ## Summary calculations
 
-Rows are grouped by date and then by channel. CRM-anchored results use the CRM date. ERP-only results use the ERP date.
+Rows are grouped by date, then by location and channel. CRM-anchored results use the CRM date, location, and channel. ERP-only results use the ERP values.
 
 - A = CRM enquiry count
 - B = sum of CRM Total Price
@@ -59,7 +59,7 @@ Rows are grouped by date and then by channel. CRM-anchored results use the CRM d
 - E = A - C
 - F = B - D
 
-Each channel has a summary row with the date and the channel name, then one row for each report description in that channel. The same channel on another date is a separate block. The workbook ends with a TOTAL row. A remark names each mismatched field and issue type once, such as `Channel and SuperApp Payment Number differ; Missing in ERP; Cross-date`. A channel, report description, or total with no issues leaves Remarks empty. A zero variance is shown as `-`.
+Each location and channel has a summary row with the date and a name such as `Dubai - AECB Website`, then one row for each report description in it. The same channel on another date is a separate block. The workbook ends with a TOTAL row. A remark names each mismatched field and issue type once, such as `Channel and SuperApp Payment Number differ; Missing in ERP; Cross-date`. A channel, report description, or total with no issues leaves Remarks empty. A zero variance is shown as `-`.
 
 ## Workbook
 

@@ -37,6 +37,12 @@ _WELCOME_ALL = {
 
 # Questions answered with period totals rather than a list of invoices.
 SUMMARY_KINDS = frozenset({"count", "amount", "matched", "summary", "by_type", "variance"})
+_LIST_KINDS = frozenset(
+    {
+        "list", "differences", "missing_erp", "missing_crm", "duplicate", "no_invoice", "amount_difference", "field_difference", "matched_list",
+        "excluded", "blank_channel",
+    }
+)
 _LOOKUP_KINDS = frozenset({"lookup", "identify", "application"})
 _ID_FIELDS = frozenset({"application_id", "payment_id", "superapp_payment_number"})
 _STATUSES = frozenset(
@@ -385,7 +391,7 @@ def extract_invoices(text: str) -> tuple[str, ...]:
     return tuple(unique.values())
 
 
-_DIFF_WORDS = re.compile(
+DIFFERENCE_WORDS = re.compile(
     r"\b(varian(?:ce|ces)|differ(?:s|ed|ence|ences|ent|ing)?|mismatch(?:es|ed)?|discrepanc(?:y|ies)|"
     r"unmatched|not match(?:ed|ing)?|(?:didn'?t|don'?t|doesn'?t) match|issues?)\b|"
     r"(فرق|فروقات|اختلاف|تباين)",
@@ -458,7 +464,7 @@ def wants_details(text: str) -> bool:
 
 def _named_difference_fields(lowered: str) -> list[str]:
     fields: list[str] = []
-    differ = bool(_DIFF_WORDS.search(lowered))
+    differ = bool(DIFFERENCE_WORDS.search(lowered))
     if re.search(r"\bvat\b", lowered) and (differ or "compare" in lowered or "values" in lowered):
         fields.append("vat")
     if not differ:
@@ -533,7 +539,7 @@ def _status_and_difference(text: str) -> tuple[str | None, tuple[str, ...]]:
     fields = tuple(_named_difference_fields(lowered))
     if fields:
         return None, fields
-    if _DIFF_WORDS.search(lowered):
+    if DIFFERENCE_WORDS.search(lowered):
         return "issues", ()
     if _MISSING_INVOICES.search(text):
         return "missing_in_erp", ()
@@ -556,6 +562,18 @@ _RANK_WORDS = re.compile(
     r"\b(highest|most(?! recent)|top|ranking|rank|ranked|biggest|largest|fewest|lowest|smallest|least|busiest)\b", re.IGNORECASE
 )
 _ASCENDING = re.compile(r"\b(fewest|lowest|smallest|least)\b", re.IGNORECASE)
+# The order of a list, not a ranking of channels or dates.
+_HIGH = r"(?:highest|largest|biggest|greatest|high|large|big)"
+_LOW = r"(?:lowest|smallest|least|low|small)"
+_SORT = re.compile(
+    rf"[,;]?\s*\b(?:(?:sort|order|arrange)(?:ed)?\s+(?:(?:them|it|these|those|the list)\s+)?)?(?:by\s+(?:the\s+)?)?(?:from\s+|in\s+)?(?:the\s+)?"
+    rf"(?:(?P<down>{_HIGH}(?:\s+(?:amounts?|values?|differences?))?\s+first|{_HIGH}\s+to\s+{_LOW}|descending(?:\s+order)?)|"
+    rf"(?P<up>{_LOW}(?:\s+(?:amounts?|values?|differences?))?\s+first|{_LOW}\s+to\s+{_HIGH}|ascending(?:\s+order)?))\b(?:\s+(?:by|of)\s+(?:amount|value))?|"
+    r"[,;]?\s*\b(?:sort|order|arrange)(?:ed)?\s+(?:(?:them|it|these|those|the list)\s+)?by\s+(?:the\s+)?(?:amount|value|difference)\b"
+    r"(?:\s+(?:descending|(?P<up_after>ascending)))?|"
+    r"[،,]?\s*(?:(?:من\s+)?الأعلى\s+(?:أولا|أولاً|إلى\s+الأدنى)|(?P<arabic_up>(?:من\s+)?(?:الأدنى|الأقل)\s+(?:أولا|أولاً|إلى\s+الأعلى)))",
+    re.IGNORECASE,
+)
 _MOST = re.compile(r"\b(most|fewest|least|number of|count of|how many|top)\b", re.IGNORECASE)
 _REVENUE_WORDS = re.compile(r"\b(revenue|revenues|amount|amounts|sales|value)\b", re.IGNORECASE)
 _ALLOWED_GROUPS = {"channel", "date", "customer", "report_type", "payment_source"}
@@ -589,7 +607,7 @@ def detect_ranking(text: str) -> tuple[str, str] | None:
     """The group and the measure of a ranking question."""
     lowered = (text or "").lower()
     group = _rank_group(lowered)
-    differs = bool(_DIFF_WORDS.search(lowered) or re.search(r"\bmissing\b", lowered) or _DUPLICATE.search(lowered))
+    differs = bool(DIFFERENCE_WORDS.search(lowered) or re.search(r"\bmissing\b", lowered) or _DUPLICATE.search(lowered))
     which_differs = differs and bool(re.search(r"\bwhich (?:channels?|report types?|customers?|days?|dates?|payment sources?)\b", lowered))
     if not (_RANK_WORDS.search(lowered) or which_differs):
         return None
@@ -598,7 +616,7 @@ def detect_ranking(text: str) -> tuple[str, str] | None:
             return None
         group = "channel"
     if differs:
-        listed = _MOST.search(lowered) or not _DIFF_WORDS.search(lowered) or which_differs and not _RANK_WORDS.search(lowered)
+        listed = _MOST.search(lowered) or not DIFFERENCE_WORDS.search(lowered) or which_differs and not _RANK_WORDS.search(lowered)
         return group, "difference_count" if listed else "difference_amount"
     return group, "amount" if _REVENUE_WORDS.search(lowered) else "count"
 
@@ -609,14 +627,14 @@ def detect_grouping(text: str) -> tuple[str, str] | None:
     group = _group_after(lowered, "by|per|each|every|across|for all|for every")
     if group is None and re.search(r"\b(daily|day by day|day-by-day)\b", lowered) and re.search(r"\b(breakdown|summary|trend|totals)\b|day.by.day", lowered):
         group = "date"
-    if group is None and re.search(r"\bcompare\b", lowered) and not _DIFF_WORDS.search(lowered):
+    if group is None and re.search(r"\bcompare\b", lowered) and not DIFFERENCE_WORDS.search(lowered):
         for pattern, name in _GROUPS:
             if name != "date" and re.search(rf"\b(?:the |all )?{pattern}\b", lowered) and not re.search(r"\binvoices?\b", lowered):
                 group = name
                 break
     if group is None:
         return None
-    if _DIFF_WORDS.search(lowered) or re.search(r"\bmissing\b", lowered) or _DUPLICATE.search(lowered):
+    if DIFFERENCE_WORDS.search(lowered) or re.search(r"\bmissing\b", lowered) or _DUPLICATE.search(lowered):
         return group, "difference_count"
     return group, "amount" if re.search(r"\brevenues?\b", lowered) else "count"
 
@@ -637,14 +655,18 @@ _SUMMARY_WORDS = re.compile(
     r"(?<!credit )(?<!score )\breports?\b(?! types?| names?)|(ملخص|تقرير|تسوية|مطابقة)",
     re.IGNORECASE,
 )
-_CAUSE = re.compile(r"\b(?:why|reasons?|causes?|caused|how come|root cause)\b|(لماذا|سبب)", re.IGNORECASE)
-_EXPLAIN = re.compile(r"\b(?:why|explain|reasons?|causes?|caused|made up|make up|makes up|break down|breakdown of the difference)\b|(لماذا|سبب|اشرح)", re.IGNORECASE)
+CAUSE_WORDS = re.compile(r"\b(?:why|reasons?|causes?|caused|how come|root cause)\b|(لماذا|سبب)", re.IGNORECASE)
+EXPLAIN_WORDS = re.compile(
+    r"\b(?:why|explain|reasons?|causes?|caused|made up|makes? up|what makes|consists? of|"
+    r"break(?:ing)?(?: [^.?!]{1,60})? down|breakdown (?:of )?(?:the )?(?:[\w.,]+ ){0,3}(?:difference|variance|gap))\b|(لماذا|سبب|اشرح|تفاصيل الفرق|يتكون)",
+    re.IGNORECASE,
+)
 _IDENTIFY = re.compile(
     r"^\W*(?:and\s+)?(?:which|what|who|whose|when)\b[^.?]*\b(?:is|was|are)\s+(?:it|this|that|its|the customer|the channel)\b|"
     r"^\W*(?:and\s+)?(?:which|what|who)\b[^.?]*\bis\s+(?:it|this|that)\s+(?:for|from|in|on)\b",
     re.IGNORECASE,
 )
-_IDENTIFY_FIELDS = (
+IDENTIFY_FIELDS = (
     (r"customers?|\bwho\b", "customer"),
     (r"report types?|\breports?\b", "report_type"),
     (r"channels?", "channel"),
@@ -655,10 +677,19 @@ _IDENTIFY_FIELDS = (
     (r"dates?|days?|\bwhen\b", "date"),
 )
 _CLAIM = re.compile(
-    r"\b(\d{1,3}(?:,\d{3})+|\d{1,7})\s+(?:[a-z]+\s+){0,2}?(?:invoices|records|transactions|differences|duplicates|lines|entries)\b",
+    r"(?<![\d.,])\b(\d{1,3}(?:,\d{3})+|\d{1,7})\s+(?:[a-z]+\s+){0,2}?(?:invoices|records|transactions|differences|duplicates|lines|entries)\b",
     re.IGNORECASE,
 )
 _CLAIM_LEAD = re.compile(r"\b(?:why|confirm|told|said|is it true|is it correct|isn't it|right\?|correct\?|were there|are there|there (?:are|were))\b", re.IGNORECASE)
+_AMOUNT = r"(?P<{0}>\d{{1,3}}(?:,\d{{3}})+(?:\.\d{{1,2}})?|\d+(?:\.\d{{1,2}})?)"
+# An amount typed with "AED", with decimals, or directly before "difference".
+_QUOTED = re.compile(
+    rf"\b(?:aed|dhs?|dirhams?)\s*-?{_AMOUNT.format('lead')}(?![\d.]*\d)|(?<![\w.,/-]){_AMOUNT.format('tail')}\s*(?:aed|dhs?|dirhams?|درهم)\b|"
+    r"(?<![\w.,/])(?<!\w-)(?P<decimal>\d{1,3}(?:,\d{3})+\.\d{1,2}|\d+\.\d{1,2})(?![\d%])|"
+    r"(?<![\w.,/-])(?P<before>\d{1,3}(?:,\d{3})+|\d{2,})\s+(?:amount |total |net )?(?:difference|variance|gap)\b|"
+    r"\b(?:why|explain)\s+(?:is it\s+|the\s+)?(?P<asked>\d{1,3}(?:,\d{3})+|\d{2,})\W*$",
+    re.IGNORECASE,
+)
 # Record words are in scope on their own. The weaker ones need a date or an earlier question.
 _RECORD_WORDS = re.compile(r"\b(?:records|differences|unmatched|(?:records?|lines?|entries) matched|matched (?:records?|count))\b", re.IGNORECASE)
 _WEAK_RECORD_WORDS = re.compile(r"\b(?:difference|missing|matched|breakdown|excluded|left out|gap|lines|entries)\b", re.IGNORECASE)
@@ -678,6 +709,21 @@ _ONLY_VALUE = re.compile(
     r"(?P<value>[\w&'-]+(?: [\w&'-]+){0,3}?)(?P<tail>\s+(?:ones?|transactions|invoices|records))?\W*$",
     re.IGNORECASE,
 )
+# Words that may surround the date when the agent has just asked for one.
+_DATE_REPLY = _FILLER | frozenset("between particular specific dates range period during through until till days like would use take export excel file".split())
+_SAME_DATE = re.compile(
+    r"^\W*(?:(?:yes|ok|okay|for|use|on|please)\W+)*(?:the\s+)?(?:same|current|previous|that|this)(?:\s+(?:one|dates?|day|period))?(?:\s+(?:as\s+)?before)?(?:\s+please)?\W*$|"
+    r"^\W*(?:نفس\s+(?:التاريخ|الفترة|اليوم))\W*$",
+    re.IGNORECASE,
+)
+_NO_DATE_YET = _DATE_REPLY | frozenset("yes yeah yep sure custom choose pick select another other different".split())
+_EXPORT = re.compile(
+    r"\b(?:export|download)(?:s|ed|ing)?\b(?:\s+(?:me|only|just))*|\b(?:in|to|as|into)\s+(?:an?\s+|the\s+)?(?:excel|xlsx|spreadsheet)\b(?:\s+(?:file|sheet|format|report))?|"
+    r"(?:تصدير|صدّر)",
+    re.IGNORECASE,
+)
+_EVERY_RECORD = re.compile(r"\ball\s+(?:of\s+)?(?:the\s+)?(?:transactions|records|invoices|entries)\b", re.IGNORECASE)
+_NAMED_REPORT = re.compile(r"\b(?:summary|reconciliation)\b|(?:ملخص|تسوية)", re.IGNORECASE)
 _SHORT_WORDS = _FILLER | frozenset("why reason cause many much total are was were there did happen happened so".split())
 
 
@@ -743,7 +789,7 @@ def _ask(slot: str, lang: str, question: str | None = None, plan: QueryIntent | 
         pending_slot=slot,
         answer=text,
         language=normalize_lang(lang),
-        extras={"pending_plan": plan_to_dict(plan)} if plan else {},
+        extras={"pending_plan": waiting_plan(plan)} if plan else {},
     )
 
 
@@ -768,6 +814,12 @@ def _claimed_count(text: str) -> int | None:
     return int(match.group(1).replace(",", ""))
 
 
+def quoted_amount(text: str) -> str | None:
+    """The amount a person repeats from an answer, such as 253.75 in "why 253.75?"."""
+    match = _QUOTED.search(ascii_digits(text or ""))
+    return next(value for value in match.groupdict().values() if value).replace(",", "") if match else None
+
+
 def _kind_for(intent: QueryIntent, text: str) -> str:
     """What the person wants to see. `text` has no dates or field values in it."""
     lowered = text.lower()
@@ -786,10 +838,12 @@ def _kind_for(intent: QueryIntent, text: str) -> str:
         return _STATUS_KINDS[intent.status]
     simple = not intent.filters and fields <= {"amount", "total_price"}
     if _TOTAL_DIFFERENCE.search(lowered) and (fields <= {"amount", "total_price"}) and intent.status in {None, "issues"}:
-        return "variance" if _EXPLAIN.search(lowered) else "amount"
-    if intent.status == "issues" and (_HOW_MANY.search(lowered) or re.search(r"\bby (?:difference )?type\b|\beach type\b|\bbreakdown\b", lowered)):
+        return "variance" if EXPLAIN_WORDS.search(lowered) else "amount"
+    by_type = re.search(r"\bby (?:difference )?type\b|\beach type\b", lowered)
+    by_type = by_type or (re.search(r"\bbreakdown\b", lowered) and not EXPLAIN_WORDS.search(lowered))
+    if intent.status == "issues" and (_HOW_MANY.search(lowered) or by_type):
         return "by_type"
-    if simple and not intent.use_context and (intent.status == "issues" or fields) and _EXPLAIN.search(lowered):
+    if simple and not intent.use_context and (intent.status == "issues" or fields) and EXPLAIN_WORDS.search(lowered):
         return "variance"
     if intent.status in _STATUS_KINDS:
         return _STATUS_KINDS[intent.status]
@@ -837,6 +891,15 @@ def _plan(text: str, reading: DateReading, plan: dict, lang: str) -> tuple[Query
     masked = reading.masked
     invoices = extract_invoices(masked)
     filters, rest = _extract(masked)
+    order = _SORT.search(masked)
+    if order:
+        unsorted = _SORT.sub(" ", masked)
+        listed_filters, listed_rest = _extract(unsorted)
+        # "Channels by revenue, highest first" is still a ranking.
+        if _rank_group(listed_rest.lower()) is None:
+            masked, filters, rest = unsorted, listed_filters, listed_rest
+        else:
+            order = None
     if invoices:
         filters = tuple(item for item in filters if item.field != "invoice_number")
     filters = strip_category_filters(filters)
@@ -858,7 +921,7 @@ def _plan(text: str, reading: DateReading, plan: dict, lang: str) -> tuple[Query
     named_invoices = [str(item) for item in plan.get("invoices") or []]
     if not invoices:
         if _IDENTIFY.search(masked) and not reading.found and not filters:
-            wanted = [name for pattern, name in _IDENTIFY_FIELDS if re.search(pattern, rest, re.IGNORECASE)]
+            wanted = [name for pattern, name in IDENTIFY_FIELDS if re.search(pattern, rest, re.IGNORECASE)]
             if wanted:
                 intent.extras["identify"] = wanted
                 intent.single_invoice_context = True
@@ -880,8 +943,10 @@ def _plan(text: str, reading: DateReading, plan: dict, lang: str) -> tuple[Query
             keep_amount = intent.metric == "difference_count" and re.search(r"\bamount (?:differ|varian|mismatch)", rest, re.IGNORECASE)
             intent.difference_fields = ("amount",) if keep_amount else ()
             intent.difference_field = "amount" if keep_amount else None
-    elif _RANK_WORDS.search(rest) and (status or fields):
+    elif order or (_RANK_WORDS.search(rest) and (status or fields)):
         intent.extras["top"] = True
+        if (order and (order["up"] or order["up_after"] or order["arabic_up"])) or _ASCENDING.search(rest):
+            intent.extras["ascending"] = True
     if status == "duplicate":
         sides = {side for side in ("crm", "erp") if re.search(rf"\b{side}\b", rest, re.IGNORECASE)}
         if len(sides) == 1:
@@ -889,7 +954,10 @@ def _plan(text: str, reading: DateReading, plan: dict, lang: str) -> tuple[Query
     claimed = _claimed_count(masked)
     if claimed is not None:
         intent.extras["claimed"] = claimed
-    if _CAUSE.search(rest):
+    quoted = quoted_amount(rest)
+    if quoted is not None:
+        intent.extras["quoted"] = quoted
+    if CAUSE_WORDS.search(rest):
         intent.extras["cause"] = True
 
     if not invoices and not intent.single_invoice_context:
@@ -913,13 +981,19 @@ def _plan(text: str, reading: DateReading, plan: dict, lang: str) -> tuple[Query
     return _finish(intent, rest), rest
 
 
+def read_question(text: str, *, today: date, day_first: bool, lang: str, context: dict | None = None) -> tuple[DateReading, QueryIntent, str]:
+    """The dates and details in a message on their own, before any earlier question is applied."""
+    reading = read_dates(text, today, day_first, _anchor((context or {}).get("last_plan") or {}))
+    return reading, *_plan(text, reading, {}, lang)
+
+
 def _short_follow_up(text: str, rest: str, plan: dict, lang: str) -> QueryIntent | None:
     """A few words that only make sense after the last answer: "why?", "how many is that?", "only the Web ones"."""
     if not plan:
         return None
-    if set(_words(rest)) <= _SHORT_WORDS and (_CAUSE.search(rest) or re.search(r"\bhow (?:many|much)\b", rest, re.IGNORECASE)):
+    if set(_words(rest)) <= _SHORT_WORDS and (CAUSE_WORDS.search(rest) or re.search(r"\bhow (?:many|much)\b", rest, re.IGNORECASE)):
         again = plan_from_dict(plan, lang)
-        if _CAUSE.search(rest):
+        if CAUSE_WORDS.search(rest):
             again.extras["cause"] = True
         return again
     only = _ONLY_VALUE.match(text)
@@ -929,6 +1003,48 @@ def _short_follow_up(text: str, rest: str, plan: dict, lang: str) -> QueryIntent
         intent.extras["follow"] = "filter"
         return intent
     return None
+
+
+def _date_reply(text: str, reading: DateReading, waiting: dict, plan: dict, lang: str) -> QueryIntent | None:
+    """The answer to "which dates?". The request that is waiting is kept until a usable date is given."""
+    if reading.compare:
+        return None
+    asked = plan_from_dict(waiting, lang)
+    if set(_words(reading.masked)) <= _DATE_REPLY:
+        if reading.found:
+            asked.date_from, asked.date_to = reading.start, reading.end
+            return asked
+        if reading.invalid:
+            return _ask("date", lang, t("invalid_date", lang, value=reading.invalid), asked)
+        if reading.choices:
+            dates = t("or_word", lang).join(format_report_date(item).replace("/", " ") for item in reading.choices[:3])
+            return _ask("date", lang, t("which_date", lang, dates=dates), asked)
+    if reading.found:
+        return None
+    if _SAME_DATE.search(text) and plan.get("date_from") and plan.get("date_to"):
+        asked.date_from, asked.date_to = _iso(plan["date_from"]), _iso(plan["date_to"])
+        return asked
+    words = set(_words(text))
+    return _ask("date", lang, t("clarify_exact_date", lang), asked) if words and words <= _NO_DATE_YET else None
+
+
+def _export_request(text: str, reading: DateReading, plan: dict, lang: str) -> tuple[QueryIntent, str]:
+    """ "Export these" is the last file. "Export the missing invoices" is a new request, and it needs its own dates."""
+    wanted = _EXPORT.sub(lambda match: " " * len(match.group(0)), text)
+    asked, rest = _plan(wanted, replace(reading, masked=wanted), {}, lang)
+    if asked.question_kind in {"list", "summary"} and re.search(r"\bmissing\b", rest, re.IGNORECASE):
+        asked.status = "missing_in_erp"
+        asked = _finish(asked, rest)
+    kind, last_kind = asked.question_kind, plan.get("question_kind")
+    named = bool(asked.filters or asked.invoices) or kind not in {"list", "summary"} or bool(_EVERY_RECORD.search(wanted))
+    named = named or bool(_NAMED_REPORT.search(wanted) and last_kind not in SUMMARY_KINDS)
+    points_back = asked.use_context and bool(plan)
+    if not named or asked.single_invoice_context or (points_back and kind == last_kind and not asked.filters):
+        return QueryIntent(intent="field_query", operation="export", use_context=True, inherit_invoices=True, language=lang), ""
+    asked.extras["export"] = True
+    undated = kind in _LOOKUP_KINDS or (kind == "list" and any(item.field in {"customer", "subject"} for item in asked.filters))
+    asked.extras["ask_date"] = not (points_back or undated)
+    return asked, rest
 
 
 def parse_deterministic(
@@ -964,20 +1080,28 @@ def _parse(message, *, today, day_first, pending, language, context) -> tuple[Qu
         return QueryIntent(intent="greeting", answer=greeting_reply(lang), language=lang), ""
 
     reading = read_dates(text, today, day_first, _anchor(plan))
+    waiting = context.get("pending_plan") if pending == "date" else None
+    replied = _date_reply(text, reading, waiting, plan, lang) if waiting else None
+    if replied is not None:
+        return replied, ""
     if reading.found and not reading.compare and set(_words(reading.masked)) <= _FILLER:
-        waiting = context.get("pending_plan") if pending == "date" else None
-        if waiting:
-            restored = plan_from_dict(waiting, lang)
-            restored.date_from, restored.date_to = reading.start, reading.end
-            return restored, ""
         report = _report(reading.start, reading.end, lang)
         if plan and pending != "date" and _CONNECTIVE.search(reading.masked):
             report.use_context = True
             report.extras["follow"] = "date"
         return report, ""
 
-    if re.search(r"\bexport\b|\bdownload\b", text, re.IGNORECASE) and not reading.found:
-        return QueryIntent(intent="field_query", operation="export", use_context=True, inherit_invoices=True, language=lang), ""
+    order = _SORT.search(text)
+    if order and plan.get("question_kind") in _LIST_KINDS and not reading.found and set(_words(_SORT.sub(" ", text))) <= _FILLER | {"list", "them", "sort", "order"}:
+        again = plan_from_dict(plan, lang)
+        again.extras.pop("ascending", None)
+        again.extras["top"] = True
+        if order["up"] or order["up_after"] or order["arabic_up"]:
+            again.extras["ascending"] = True
+        return again, ""
+
+    if _EXPORT.search(text) and not (reading.found or reading.invalid or reading.choices or reading.compare):
+        return _export_request(text, reading, plan, lang)
 
     intent, rest = _plan(text, reading, plan, lang)
     named = intent.invoices or any(item.field != "subject" for item in intent.filters) or intent.single_invoice_context
@@ -1015,6 +1139,15 @@ def plan_to_dict(intent: QueryIntent) -> dict:
         "compare_to": intent.compare_to.isoformat() if intent.compare_to else None,
         "options": {name: intent.extras[name] for name in ("side", "ascending", "top", "identify") if name in intent.extras},
     }
+
+
+def waiting_plan(intent: QueryIntent) -> dict:
+    """A plan that still needs its date. A quoted amount and a requested export are kept until the date is known."""
+    plan = plan_to_dict(intent)
+    for name in ("quoted", "export"):
+        if intent.extras.get(name):
+            plan["options"][name] = intent.extras[name]
+    return plan
 
 
 def _filters_from(items: object) -> tuple[FieldFilter, ...]:
@@ -1126,7 +1259,7 @@ _VOCABULARY = _FILLER | _BAD_VALUES | _LEAD_WORDS | frozenset(
     ranking rank performing revenue generates generated generate handled blank empty without explain reason cause caused
     analyse analyze analysis details detail identify export excel results result figures overview yes these those them
     their its it our we us my i me you your told said confirm correct true vat unit price payment source method location
-    dubai excluding daily breakdown trend overall net gap higher lower than rate time times available currently reconciling
+    break down dubai excluding daily breakdown trend overall net gap higher lower than rate time times available currently reconciling
     aed run rerun refresh again whole full complete how come during until since after before onwards rows enquiry enquiries
     reco recon issue issues happened yesterday today last previous past latest current next first second they post into inv app
     ما هو هي ملخص التسوية تسوية المطابقة مطابقة تقرير""".split()
@@ -1154,8 +1287,8 @@ def _model_filters(items: object, text: str) -> tuple[FieldFilter, ...]:
     )
 
 
-def _apply_model(payload: dict, known: QueryIntent, text: str, rest: str, today: date, lang: str) -> QueryIntent:
-    """Fill only what the rules could not read. Dates, kinds, and figures stay with Python."""
+def _apply_model(payload: dict, known: QueryIntent, text: str, rest: str, today: date, lang: str, day_first: bool = True) -> QueryIntent:
+    """Fill only what the rules could not read. A kind the rules found is never changed."""
     operation = {"reconciliation_report": "report", "field_query": "list"}.get(
         str(payload.get("operation") or ""), str(payload.get("operation") or "")
     )
@@ -1166,8 +1299,9 @@ def _apply_model(payload: dict, known: QueryIntent, text: str, rest: str, today:
         return known
     if operation in {"out_of_scope", "greeting", "clarification", "export"} and not unread:
         return known
-    generic = unread or known.question_kind == "list"
-    intent = QueryIntent(intent="field_query", language=lang) if unread else replace(known, extras=dict(known.extras))
+    base = read_question(text, today=today, day_first=day_first, lang=lang)[1] if unread else known
+    generic = base.question_kind == "list"
+    intent = QueryIntent(intent="field_query", language=lang) if unread and generic else replace(base, extras=dict(base.extras))
     if not intent.filters:
         intent.filters = _model_filters(payload.get("filters"), text)
     if not intent.date_from and _TIME_WORDS.search(text):
@@ -1193,12 +1327,42 @@ def _apply_model(payload: dict, known: QueryIntent, text: str, rest: str, today:
             intent.operation = operation
     if payload.get("use_context") and not intent.filters and not intent.date_from:
         intent.use_context = True
+    if not generic:
+        intent.filters = strip_category_filters(intent.filters)
+        return intent
     intent = _finish(intent, rest)
     if operation == "report" and intent.question_kind == "list" and not intent.filters:
         intent.question_kind, intent.operation, intent.intent, intent.category = "summary", "report", "reconciliation_report", "overall"
     if intent.question_kind == "list" and not (intent.filters or intent.invoices or intent.date_from or intent.use_context):
         return known
     return intent
+
+
+def _shared_plan(plan: dict, question: str) -> dict:
+    """A plan without the invoice numbers and names that came from the results instead of the person."""
+    typed = comparison_text(question)
+    shared = {name: value for name, value in plan.items() if name != "options"}
+    shared["invoices"] = [item for item in plan.get("invoices") or [] if comparison_text(str(item)) in typed]
+    shared["filters"] = [
+        item
+        for item in plan.get("filters") or []
+        if item.get("field") not in {"customer", "subject"} or comparison_text(str(item.get("value") or "")) in typed
+    ]
+    return shared
+
+
+def model_context(context: dict | None) -> dict:
+    """The earlier questions the model may see. Answers, amounts, and invoice lists are never sent."""
+    context = context or {}
+    turns = [turn for turn in context.get("turns") or [] if isinstance(turn, dict) and turn.get("plan")]
+    shared = {}
+    if context.get("last_plan"):
+        shared["previous_question"] = _shared_plan(context["last_plan"], str(turns[-1].get("question") or "") if turns else "")
+    if turns:
+        shared["recent_questions"] = [
+            {"question": str(turn.get("question") or ""), "plan": _shared_plan(turn["plan"], str(turn.get("question") or ""))} for turn in turns
+        ]
+    return shared
 
 
 class IntentService:
@@ -1226,7 +1390,7 @@ class IntentService:
         payload = self._from_llm(text, today, context, lang)
         if payload is None:
             return known
-        return _apply_model(payload, known, text, rest, today, lang)
+        return _apply_model(payload, known, text, rest, today, lang, self.config.date_day_first)
 
     def _from_llm(self, message: str, today: date, context: dict | None, language: str = "en") -> dict | None:
         try:
@@ -1238,8 +1402,7 @@ class IntentService:
                 api_version=self.config.azure_openai_api_version,
             )
             payload = {"business_today": today.isoformat(), "message": message, "language": normalize_lang(language)}
-            if context and context.get("last_plan"):
-                payload["previous_question"] = context["last_plan"]
+            payload.update(model_context(context))
             completion = client.chat.completions.create(
                 model=self.config.azure_openai_chat_deployment,
                 temperature=0,

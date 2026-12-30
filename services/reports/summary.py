@@ -186,27 +186,32 @@ def _line_from_bucket(
     )
 
 
+def located_channel(item: Contribution) -> str:
+    """The channel with its location in front, such as "Dubai - AECB Website"."""
+    return f"{item.location} - {item.channel}" if item.location else item.channel
+
+
 def build_summary(contributions: list[Contribution]) -> SummaryReport:
-    """Build a channel summary, the report descriptions under it, and one total."""
-    groups: dict[tuple[date, str, str], dict[str, object]] = {}
+    """Build a summary per location and channel, the report descriptions under it, and one total."""
+    groups: dict[tuple[date, str, str, str], dict[str, object]] = {}
     for item in contributions:
-        key = (item.group_date, item.channel_key, item.description_key)
+        key = (item.group_date, item.location_key, item.channel_key, item.description_key)
         bucket = groups.setdefault(key, _blank_bucket())
         bucket["crm_count"] = int(bucket["crm_count"]) + item.crm_count
         bucket["erp_count"] = int(bucket["erp_count"]) + item.erp_count
         bucket["crm_amount"] = Decimal(bucket["crm_amount"]) + item.crm_amount
         bucket["erp_amount"] = Decimal(bucket["erp_amount"]) + item.erp_amount
         bucket["description"] = item.description
-        bucket["channel"] = item.channel
+        bucket["channel"] = located_channel(item)
         bucket["sort_date"] = item.group_date
         items = bucket["items"]
         assert isinstance(items, list)
         items.append(item)
 
-    channels: dict[tuple[date, str], dict[str, object]] = {}
-    for (day, channel_key, _description_key), bucket in groups.items():
+    channels: dict[tuple[date, str, str], dict[str, object]] = {}
+    for (day, location_key, channel_key, _description_key), bucket in groups.items():
         channel_bucket = channels.setdefault(
-            (day, channel_key),
+            (day, location_key, channel_key),
             {"channel": bucket["channel"], "descriptions": []},
         )
         descriptions = channel_bucket["descriptions"]
@@ -219,7 +224,7 @@ def build_summary(contributions: list[Contribution]) -> SummaryReport:
         channels.items(),
         key=lambda pair: (pair[0][0], str(pair[1]["channel"]).casefold()),
     )
-    for (day, _channel_key), channel_bucket in ordered_channels:
+    for (day, _location_key, _channel_key), channel_bucket in ordered_channels:
         descriptions = channel_bucket["descriptions"]
         assert isinstance(descriptions, list)
         descriptions.sort(key=lambda bucket: str(bucket["description"]).casefold())

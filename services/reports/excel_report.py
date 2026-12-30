@@ -16,6 +16,8 @@ from services.reconciliation.models import Contribution
 from services.reports.summary import SUMMARY_HEADERS, SummaryReport, format_money
 
 TITLE = "Reconciliation Summary – CRM vs ERP"
+# Raise this when the workbook layout changes, so stored daily reports are rebuilt instead of reused.
+WORKBOOK_LAYOUT = 4
 # SAAL standard palette (matches frontend/tailwind.config.js)
 # ink: #090909 | bureau: #FFCF23 | spark: #F0B214 | sun: #FBEEA8 | mist: #F1F0EA | line: #DAD7C8
 HEADER_FILL = PatternFill("solid", fgColor="090909")
@@ -39,7 +41,7 @@ COUNT_FORMAT = "#,##0"
 MONEY_FORMAT = "#,##0.00"
 
 
-_NUMBER = re.compile(r"-?\d{1,3}(?:,\d{3})*(?:\.\d{2})?")
+_NUMBER = re.compile(r"[+-]?\d{1,3}(?:,\d{3})*(?:\.\d{2})?")
 
 
 def _put(worksheet: Worksheet, row: int, column: int, value: object):
@@ -199,7 +201,7 @@ def _write_summary(worksheet: Worksheet, summary: SummaryReport, subtitle: str) 
 
     last_row = max(4, row_index - 1)
     worksheet.auto_filter.ref = f"A4:{get_column_letter(len(SUMMARY_HEADERS))}{last_row}"
-    _fit_columns(worksheet, [16, 32, 22, 18, 16, 18, 16, 24, 22, 42])
+    _fit_columns(worksheet, [16, 38, 36, 18, 16, 18, 16, 24, 22, 42])
     worksheet.page_setup.orientation = "landscape"
     worksheet.page_setup.fitToPage = True
     worksheet.page_setup.fitToWidth = 1
@@ -237,6 +239,8 @@ def _write_question_table(worksheet: Worksheet, table: dict, subtitle: str) -> N
                 cell.number_format = MONEY_FORMAT
             elif isinstance(shown, int):
                 cell.number_format = COUNT_FORMAT
+            if isinstance(shown, (int, float)) and str(value).startswith("+"):
+                cell.number_format = f"+{cell.number_format}"
             if column in highlighted and isinstance(shown, (int, float)) and shown:
                 cell.fill = VARIANCE_FILL
             elif row_index % 2 == 0 and not child:
@@ -294,6 +298,11 @@ def _issue_detail(line: Contribution) -> str:
             parts.append(f"Cross-date ({sign}{line.day_delta} {unit})")
         return "; ".join(parts)
     return line.remark
+
+
+def _with_postings(line: Contribution, postings: dict[str, str]) -> str:
+    details = postings.get(line.crm_record_id or "") or postings.get(line.erp_record_id or "")
+    return f"{_issue_detail(line)}. {details}" if details and line.status == "duplicate" else _issue_detail(line)
 
 
 def _write_variance_sheet(
@@ -359,7 +368,7 @@ def _write_variance_sheet(
                 if column == 10 and isinstance(value, (int, float)) and not isinstance(value, bool) and value != 0:
                     cell.fill = VARIANCE_FILL
             dim = worksheet.row_dimensions[row_index]
-            dim.height = 28
+            dim.height = 44 if len(str(row[10])) > 110 else 28
             dim.outlineLevel = 1
             dim.hidden = not expand
             row_index += 1
@@ -382,12 +391,13 @@ def build_workbook(
     include_variance: bool = True,
     expand: bool = False,
     people: dict[str, tuple[str, str]] | None = None,
+    postings: dict[str, str] | None = None,
 ) -> bytes:
     """Create the workbook for one question.
 
     `table` is the question's own sheet: a ranking, a grouped comparison, or a list. The Summary and
     Variance sheets are added when they help. `expand` opens the Variance groups. `people` maps a
-    record id to its customer and application.
+    record id to its customer and application. `postings` describes each record of a duplicated invoice.
     """
     workbook = Workbook()
     workbook.remove(workbook.active)
@@ -396,7 +406,7 @@ def build_workbook(
     info_map = dict(run_info)
     loaded_parts = [
         f"{label}: {info_map[label]}"
-        for label in ("CRM rows loaded", "ERP rows loaded", "Data source", "Result rows")
+        for label in ("Data source", "Result rows")
         if label in info_map and str(info_map[label]).strip()
     ]
     summary_subtitle = " | ".join([subtitle, *loaded_parts]) if loaded_parts else subtitle
@@ -439,7 +449,7 @@ def build_workbook(
             float(line.crm_amount),
             float(line.erp_amount),
             float(line.amount_variance),
-            _issue_detail(line),
+            _with_postings(line, postings or {}),
             *(_person(line, people) if people is not None else ()),
         ]
         for line in variance_items

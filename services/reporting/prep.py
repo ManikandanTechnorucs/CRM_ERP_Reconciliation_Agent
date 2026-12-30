@@ -209,6 +209,8 @@ def _no_invoice_line(record: SourceRecord) -> Contribution:
         remark="No invoice number",
         crm_date=record.business_date,
         crm_record_id=record.record_id,
+        location_key=record.normalized.get("location") or "unspecified",
+        location=record.display.get("location") or "Unspecified",
     )
 
 

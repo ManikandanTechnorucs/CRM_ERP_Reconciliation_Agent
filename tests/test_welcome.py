@@ -28,7 +28,7 @@ def client(context):
 
 @pytest.mark.parametrize(
     ("lang", "labels"),
-    [("en", ["Yesterday's summary", "Download yesterday's Excel"]), ("ar", ["ملخص الأمس", "تنزيل ملف Excel للأمس"])],
+    [("en", ["Previous day summary", "Download previous day summary"]), ("ar", ["ملخص اليوم السابق", "تنزيل ملخص اليوم السابق"])],
 )
 def test_the_two_welcome_cards(client, lang, labels):
     cards = client.get("/api/suggestions", params={"lang": lang}).json()["questions"]
@@ -49,7 +49,7 @@ def test_download_builds_the_full_report_when_none_is_stored(client):
     assert body["message"] == ""
     file = client.get(body["download_url"])
     assert file.status_code == 200
-    assert "reconciliation-summary-20260811" in file.headers["content-disposition"]
+    assert 'filename="CRM-ERP-Reconciliation-11 Aug 2026-' in file.headers["content-disposition"]
     assert load_workbook(BytesIO(file.content)).sheetnames == ["Summary", "Variance"]
 
 

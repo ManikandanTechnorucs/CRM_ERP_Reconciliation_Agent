@@ -10,16 +10,18 @@ from services.i18n import normalize_lang, t
 from services.reconciliation.fields import label_for
 from services.reconciliation.models import Contribution, SourceRecord
 from services.reconciliation.normalizer import comparison_text, parse_money
-from services.reports.excel_report import build_workbook, workbook_subtitle
+from services.reports.excel_report import WORKBOOK_LAYOUT, build_workbook, workbook_subtitle
 from services.reports.summary import SUMMARY_HEADERS, SummaryReport, build_summary, format_count, format_money
 from services.reporting.figures import (
     build_views,
     fact_columns,
     long_date,
     period_label,
+    postings_by_record,
     summary_answer,
     summary_brief,
     summary_facts,
+    turn_amounts,
 )
 from services.reporting.prep import NO_INVOICE, available_period, load_period, match_period
 
@@ -261,6 +263,7 @@ def render_report(
     language: str = "en",
     question_kind: str = "summary",
     claimed: int | None = None,
+    quoted: str | None = None,
     persist: bool = True,
 ) -> dict:
     """Compare the range and store an Excel workbook. Numbers come only from the loaded records."""
@@ -282,7 +285,7 @@ def render_report(
     spoken = period_label(start, end)
     views = build_views(period, lines, config.tolerance)
     if views:
-        answer = summary_answer(views, period, spoken, question_kind, lang, claimed)
+        answer = summary_answer(views, period, spoken, question_kind, lang, claimed, quoted)
     else:
         answer = no_data_text(reader, spoken, lang)
     if preview_mode == "summary":
@@ -296,6 +299,8 @@ def render_report(
         show_rows=False,
         language=lang,
         brief=summary_brief(views, spoken, lang) if views else "",
+        workbook_layout=WORKBOOK_LAYOUT,
+        amounts=turn_amounts(views, question_kind),
     )
     result = {
         "answer": answer,
@@ -304,6 +309,7 @@ def render_report(
         "source": source_name,
         "report_id": None,
         "lines": lines,
+        **preview["amounts"],
     }
     if not persist or (not views and not scheduled):
         return result
@@ -317,6 +323,7 @@ def render_report(
         summary,
         [view.line for view in views],
         people=people_by_record([*crm, *erp, *period.no_invoice]),
+        postings=postings_by_record(views),
         subtitle=subtitle,
         run_info=[
             ("Report dates", label),
@@ -326,8 +333,6 @@ def render_report(
             ("Cross-date future days", str(config.cross_date_future_days)),
             ("Amount tolerance", str(config.tolerance)),
             ("Generated at", generated_at.isoformat()),
-            ("CRM rows loaded", str(len(crm))),
-            ("ERP rows loaded", str(len(erp))),
             ("ERP lines excluded", str(len(period.excluded))),
             ("Result rows", str(len(lines))),
         ],
@@ -342,6 +347,7 @@ def render_report(
         source=source_name,
         preview=preview,
         scheduled=scheduled,
+        period=(start, end),
     )
     run_id = uuid.uuid4().hex[:12]
     audit = []
