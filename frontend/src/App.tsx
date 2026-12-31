@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  fetchHealth,
   fetchSuggestions,
   prepareYesterdayReport,
   sendMessage,
@@ -235,14 +234,12 @@ function Composer({
 }
 
 export default function App() {
-  const [lang, setLang] = useState<Lang>(() => loadLang());
+  const [lang] = useState<Lang>(() => loadLang());
   const [sessionId, setSessionId] = useState(newSessionId);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const [healthLabel, setHealthLabel] = useState(() => t(loadLang()).checking);
   const [error, setError] = useState("");
   const [downloading, setDownloading] = useState(false);
   const [downloadNote, setDownloadNote] = useState("");
@@ -265,19 +262,6 @@ export default function App() {
       .catch(() => {
         if (!cancelled) setError(t(lang).suggestionsError);
       });
-    fetchHealth(lang)
-      .then((label) => {
-        if (!cancelled) {
-          setHealthLabel(label);
-          setConnected(label === t(lang).ready);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setHealthLabel(t(lang).offline);
-          setConnected(false);
-        }
-      });
     return () => {
       cancelled = true;
     };
@@ -286,11 +270,6 @@ export default function App() {
   useEffect(() => {
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, busy]);
-
-  function changeLang(next: Lang) {
-    if (next === lang) return;
-    setLang(next);
-  }
 
   function startNewChat() {
     setSessionId(newSessionId());
@@ -351,58 +330,24 @@ export default function App() {
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <img src={logoIcon} alt="" className="h-6 w-auto shrink-0 invert sm:hidden" />
             <img src={logo} alt="" className="hidden h-9 w-auto max-w-none shrink-0 invert sm:block" />
+            <span className="h-8 w-px shrink-0 bg-white/25" aria-hidden="true" />
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold text-[#F5C400] sm:text-base">{strings.title}</h1>
+              <h1 className="truncate text-sm font-semibold text-white sm:text-base">{strings.title}</h1>
               <p className="hidden truncate text-xs text-[#A3A3A3] sm:block">{strings.subtitle}</p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium sm:px-3 ${
-                connected
-                  ? "border-white/10 bg-[#1A1A1A] text-white"
-                  : "border-amber-500/30 bg-[#1A1A1A] text-amber-300"
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-white" : "bg-amber-400"}`} />
-              <span>{connected ? strings.ready : healthLabel}</span>
-            </span>
             <button
               type="button"
               onClick={startNewChat}
               disabled={messages.length === 0}
               aria-label={strings.newChat}
-              className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-[#1A1A1A] px-3 py-1.5 text-xs font-medium text-white transition hover:border-white/25 hover:bg-[#242424] disabled:cursor-not-allowed disabled:opacity-45 sm:inline-flex"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#1A1A1A] px-2.5 py-1.5 text-xs font-medium text-white transition hover:border-white/25 hover:bg-[#242424] disabled:cursor-not-allowed disabled:opacity-45 sm:px-3"
             >
               <NewChatIcon />
               <span>{strings.newChat}</span>
             </button>
-            <div role="group" aria-label={strings.language} className="hidden items-center gap-1 text-[11px] font-semibold sm:inline-flex">
-              <button
-                type="button"
-                onClick={() => changeLang("en")}
-                className={`rounded-full px-2 py-1.5 transition sm:px-2.5 ${
-                  lang === "en"
-                    ? "bg-[#F5C400] text-black"
-                    : "border border-white/10 bg-[#1A1A1A] text-white hover:border-white/25"
-                }`}
-              >
-                EN
-              </button>
-              <button
-                type="button"
-                onClick={() => changeLang("ar")}
-                className={`rounded-full px-2 py-1.5 transition sm:px-2.5 ${
-                  lang === "ar"
-                    ? "bg-[#F5C400] text-black"
-                    : "border border-white/10 bg-[#1A1A1A] text-white hover:border-white/25"
-                }`}
-              >
-                AR
-              </button>
-            </div>
-            <MoreMenu lang={lang} canStartNewChat={messages.length > 0} onNewChat={startNewChat} onChangeLang={changeLang} />
           </div>
         </div>
       </header>
@@ -487,10 +432,8 @@ export default function App() {
         <Composer draft={draft} busy={busy} lang={lang} onChange={setDraft} onSubmit={() => void ask(draft)} />
       </div>
 
-      <footer className="flex items-center justify-between gap-3 bg-bureau px-4 py-2 text-[11px] font-medium text-ink sm:px-6">
-        <span className="shrink-0">{strings.footerProduct}</span>
+      <footer className="flex items-center justify-center bg-bureau px-4 py-2 text-[11px] font-medium text-ink sm:px-6">
         <span className="min-w-0 truncate text-center">{strings.footer}</span>
-        <span className="shrink-0">{strings.version}</span>
       </footer>
     </div>
   );

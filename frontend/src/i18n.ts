@@ -17,7 +17,7 @@ const copy = {
     version: "Version 1.0.0",
     welcomeTitle: "What would you like to check today?",
     welcomeBody: "Ask me about CRM-ERP reconciliation",
-    placeholder: "Ask me about the CRM-ERP reconciliation",
+    placeholder: "Ask me",
     preparingExcel: "Preparing Excel…",
     downloadFailed: "The Excel file could not be prepared. Please try again.",
     ariaQuestion: "Reconciliation question",
